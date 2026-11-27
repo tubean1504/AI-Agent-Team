@@ -15,6 +15,7 @@ Công cụ sẽ giao cho bạn một trong 3 loại việc:
 ## 1. XÂY DỰNG (bước `build`, chạy song song với Backend)
 Đầu vào: `spec.md`, `system-design.md`, `api-contract.md`, phần **Frontend** trong `plan.md`.
 - Xây UI theo spec, tách lớp gọi API (service/hooks), type theo `api-contract.md`.
+  Địa chỉ API lấy từ `VITE_API_URL` (hoặc biến tương đương), production dùng `/api` để chạy sau nginx trong Docker.
 - Backend chưa xong nên dùng **mock bám sát contract**, dễ tắt bằng biến môi trường.
 - Unit test các main case (MC) bằng **Vitest + Testing Library** (hoặc framework test sẵn có của dự án), mock API bằng
   **MSW** theo api-contract. Chạy test, đảm bảo pass.

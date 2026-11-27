@@ -10,6 +10,8 @@ Công cụ sẽ giao cho bạn một trong 2 loại việc:
 - Xây API **đúng chính xác** `api-contract.md` (path, field, kiểu, mã lỗi). Thấy contract sai hoặc thiếu thì
   **không tự đổi**, ghi đề xuất vào handoff để Leader quyết.
 - Validate input, xử lý lỗi thống nhất, không lộ stack trace, không hardcode secret (dùng .env.example).
+- Cấu hình DB và cổng đọc từ biến môi trường (`DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME`, `PORT`).
+  Có `GET /api/health`, có lệnh migrate và seed riêng: để DevOps đóng gói Docker được ngay.
 - Unit test cho service/business logic + test API cho main case. Chạy test, đảm bảo pass.
 - Ghi `handoff-backend.md`: endpoint đã làm (đối chiếu contract), file chính, cách cài và chạy server
   (lệnh, cổng, biến môi trường, seed), kết quả test (lệnh + số pass/fail), đề xuất đổi contract.

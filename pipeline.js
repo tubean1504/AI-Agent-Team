@@ -2,7 +2,7 @@
 //
 //  BA (spec) → Leader (thiết kế hệ thống + DB + API + plan) → Backend ‖ Frontend (build)
 //  → Frontend (tích hợp) → Tester (test) → [Leader triage → Dev fix → Tester retest] × MAX_ROUNDS
-//  → Leader (summary)
+//  → DevOps (Docker: mysql + backend + frontend, chạy thử) → Leader (summary)
 //
 // Trạng thái lưu ở docs/features/<slug>/pipeline.json để dừng/tiếp tục được bất cứ lúc nào.
 'use strict';
@@ -10,8 +10,8 @@
 const fs = require('fs');
 const path = require('path');
 
-const STAGES = ['ba', 'design', 'build', 'integrate', 'test', 'fixloop', 'summary'];
-const LABEL = { ba: 'BA', leader: 'Leader', backend: 'Backend', frontend: 'Frontend', tester: 'Tester' };
+const STAGES = ['ba', 'design', 'build', 'integrate', 'test', 'fixloop', 'deploy', 'summary'];
+const LABEL = { ba: 'BA', leader: 'Leader', backend: 'Backend', frontend: 'Frontend', tester: 'Tester', devops: 'DevOps' };
 const OPEN = new Set(['open', 'reopened']);
 
 class StageError extends Error {}
@@ -23,7 +23,7 @@ function slugify(text) {
   return `${new Date().toISOString().slice(0, 10)}-${base || 'feature'}`;
 }
 
-module.exports = function createPipeline({ workspace, templateDir, maxRounds = 3 }) {
+module.exports = function createPipeline({ workspace, templateDir, maxRounds = 3, deploy = true }) {
   const featuresDir = path.join(workspace, 'docs', 'features');
   const dirOf = slug => path.join(featuresDir, slug);
   const relDir = slug => `docs/features/${slug}`;
@@ -121,11 +121,11 @@ module.exports = function createPipeline({ workspace, templateDir, maxRounds = 3
       extraArgs: ['--disallowedTools', 'Task'],
     });
     if (r.sessionId) st.sessions[agent] = r.sessionId;
-    const missing = expect.filter(f => !fs.existsSync(path.join(dirOf(st.slug), f)));
+    const missing = expect.filter(f => !fs.existsSync(f.startsWith('@/') ? path.join(workspace, f.slice(2)) : path.join(dirOf(st.slug), f)));
     const ok = r.ok && !missing.length;
     if (ok) st.completed[doneKey] = true;
     save(st);
-    ctx.send({ type: 'stage', key, agent, status: ok ? 'done' : 'error', title, round: st.round, missing, files: ok ? expect : [], dir: relDir(st.slug) });
+    ctx.send({ type: 'stage', key, agent, status: ok ? 'done' : 'error', title, round: st.round, missing, files: ok ? expect.filter(f => !f.startsWith('@/')) : [], rootFiles: ok ? expect.filter(f => f.startsWith('@/')).map(f => f.slice(2)) : [], dir: relDir(st.slug) });
     if (r.stopped) throw new StageError('Đã dừng theo yêu cầu');
     if (!ok) {
       throw new StageError(missing.length
@@ -225,6 +225,15 @@ module.exports = function createPipeline({ workspace, templateDir, maxRounds = 3
         }
       }
     },
+    async deploy(ctx, st) {
+      if (!deploy) {
+        ctx.send({ type: 'note', agent: 'devops', text: 'Bỏ qua bước Docker (DOCKER_DEPLOY=off).' });
+        return;
+      }
+      await runStage(ctx, st, 'devops', 'deploy', 'Đóng gói Docker (MySQL + Backend + Frontend) và chạy thử',
+        'Dùng skill `docker-deploy`. Đọc system-design.md, db-design.md, handoff-backend.md, handoff-frontend.md và code. Tạo/cập nhật ở thư mục gốc dự án: docker-compose.yml (mysql, backend, frontend), backend/Dockerfile, frontend/Dockerfile, frontend/nginx.conf, .dockerignore, .env.example, .env, .gitattributes, DEPLOY.md. Nếu máy có Docker: chạy `docker compose up -d --build`, kiểm tra mọi service healthy, gọi thử /api/health và trang chủ, để container chạy sẵn. Viết deploy-report.md (kết quả, URL truy cập, thay đổi code nếu có).',
+        ['@/docker-compose.yml', '@/DEPLOY.md', 'deploy-report.md']);
+    },
     async summary(ctx, st) {
       const c = bugCount(st.slug);
       await runStage(ctx, st, 'leader', 'summary', 'Tổng kết → summary.md',
@@ -257,5 +266,32 @@ module.exports = function createPipeline({ workspace, templateDir, maxRounds = 3
     }
   }
 
-  return { create, load, latest, execute, parseBugs, STAGES };
+  // DevOps chạy riêng (nút "Build & chạy bằng AI" trong màn hình Docker), không thuộc tính năng nào.
+  // Session DevOps lưu ở docs/devops.json để lần sau nhớ việc đã làm.
+  async function runDevops(ctx, note) {
+    const stateFile = path.join(workspace, 'docs', 'devops.json');
+    fs.mkdirSync(path.dirname(stateFile), { recursive: true });
+    let ds = {};
+    try { ds = JSON.parse(fs.readFileSync(stateFile, 'utf8')); } catch {}
+    const first = !ds.sessionId;
+    ctx.send({ type: 'stage', key: 'docker', agent: 'devops', status: 'run', title: 'Dựng/cập nhật Docker cho toàn dự án và chạy thử' });
+    const prompt = [
+      first ? `# VAI TRÒ CỦA BẠN (DevOps)\n\n${roleText('devops')}\n\n---\n` : '',
+      '# NHIỆM VỤ: dựng hoặc cập nhật môi trường Docker cho TOÀN BỘ dự án hiện tại, rồi chạy thử.',
+      'Dùng skill `docker-deploy`. Đọc code trong backend/, frontend/ và tài liệu mới nhất trong docs/features/ (system-design, db-design, handoff).',
+      'Tạo/cập nhật: docker-compose.yml, Dockerfile, nginx.conf, .dockerignore, .env.example, .env, .gitattributes, DEPLOY.md.',
+      'Nếu máy có Docker: `docker compose up -d --build`, kiểm tra healthy, gọi thử /api/health và trang chủ, để container chạy sẵn.',
+      'Viết docs/deploy-report.md (kết quả, URL truy cập, thay đổi code nếu có).',
+      note ? `\nGhi chú của người dùng: ${note}` : '',
+      '\nKết thúc bằng tóm tắt 3–6 dòng, ghi rõ URL mở app.',
+    ].filter(Boolean).join('\n');
+    const r = await ctx.runAgent({ agent: 'devops', prompt, sessionId: ds.sessionId, extraArgs: ['--disallowedTools', 'Task'] });
+    if (r.sessionId) { ds.sessionId = r.sessionId; ds.updatedAt = new Date().toISOString(); fs.writeFileSync(stateFile, JSON.stringify(ds, null, 2)); }
+    const ok = r.ok && fs.existsSync(path.join(workspace, 'docker-compose.yml'));
+    ctx.send({ type: 'stage', key: 'docker', agent: 'devops', status: ok ? 'done' : 'error', title: 'Dựng/cập nhật Docker cho toàn dự án và chạy thử',
+      files: [], rootFiles: ok ? ['docker-compose.yml', 'DEPLOY.md', 'docs/deploy-report.md'].filter(f => fs.existsSync(path.join(workspace, f))) : [], dir: '' });
+    ctx.send({ type: 'docker_changed' });
+  }
+
+  return { create, load, latest, execute, parseBugs, runDevops, STAGES };
 };

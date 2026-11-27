@@ -23,7 +23,7 @@ Mục tiêu: từ mục "Dữ liệu & rule nghiệp vụ" trong `spec.md`, tạ
 ## Mẫu db-design.md
 ```
 # Database Design: <tính năng>
-## 1. Hệ quản trị & lý do (theo dự án; mặc định SQLite cho dev, tương thích MySQL/PostgreSQL)
+## 1. Hệ quản trị & lý do (theo dự án; mặc định MySQL 8, utf8mb4, chạy bằng Docker khi deploy)
 ## 2. ERD (mermaid erDiagram)
 ## 3. Danh sách bảng
 ### <tên_bảng> — <mô tả>

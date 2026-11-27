@@ -46,3 +46,4 @@ Viết `summary.md` cho người dùng (có thể là người mới):
 - File và thư mục chính
 - **Cách chạy thử trên Windows**: từng lệnh, theo thứ tự, cổng mặc định
 - Kết quả test, bug còn mở (nếu có) và đề xuất bước tiếp
+- **Chạy bằng Docker** (từ `deploy-report.md` / `DEPLOY.md`): lệnh chạy, URL truy cập, tài khoản mẫu

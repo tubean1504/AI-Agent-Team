@@ -10,6 +10,7 @@ Người dùng có thể là người mới, nên báo cáo phải ngắn gọn 
 |---|---|
 | `launcher.js` | Giữ server luôn chạy; server thoát mã 42 → khởi động lại; crash → khởi động lại, tự khôi phục server.js nếu lỗi cú pháp |
 | `pipeline.js` | Bộ điều phối: mỗi thành viên (BA, Leader, Backend, Frontend, Tester) là một session `claude -p` riêng; các bước ba → design → build (BE‖FE) → integrate → test → fixloop (Leader triage → dev fix → Tester retest, tối đa MAX_FIX_ROUNDS) → summary; trạng thái ở `<WORKSPACE>/docs/features/<slug>/pipeline.json`; vai trò đọc từ `<WORKSPACE>/.claude/roles/*.md`; đọc `bugs.md` theo mẫu `- Status:` / `- Assignee:` |
+| Docker | `pipeline.js` bước `deploy` (agent devops, vai trò `template/.claude/roles/devops.md`, skill `docker-deploy`) và `runDevops` (nút Dựng Docker bằng AI); server.js: `/api/docker/status|up|down|logs` gọi `docker compose` trong WORKSPACE (biến `DOCKER_BIN`). Docker chưa cài/chưa mở là lỗi môi trường (loại C), không phải lỗi code |
 | `server.js` | HTTP server (Node thuần). `/api/run` chạy đội agent trong WORKSPACE; `/api/doctor` chạy bạn; ghi log `logs/*.ndjson`; ghi quyền vào `.claude/settings.local.json` (hàm `writePermissions`, danh sách `BASE_TOOLS`, `SAFE_BASH`, `DENY`) |
 | `tokens.js` | Nhiều Claude token, mã hoá trong `data/tokens.json`; `runAgent` tự chuyển token khi gặp lỗi xác thực/hạn mức (regex `AUTH_ERR`) và chạy lại bước; token `.env` là dự phòng |
 | `auth.js` | Đăng nhập: user/mật khẩu (scrypt), cookie phiên ký HMAC, passkey WebAuthn, quản lý user (chỉ super admin) |

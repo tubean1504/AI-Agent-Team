@@ -14,6 +14,7 @@ BA: spec.md, spec-diagram.md
  → Tester: testcases.md, test-report.md (lỗi → bugs.md)
  → Vòng sửa lỗi (tối đa 3):
      Leader: tìm root cause, assign backend|frontend → Dev: sửa → Tester: retest
+ → DevOps: Docker (mysql + backend + frontend), chạy thử → deploy-report.md
  → Leader: summary.md
 ```
 
@@ -32,6 +33,7 @@ BA: spec.md, spec-diagram.md
 | testcases.md, test-report.md | Tester | Leader |
 | bugs.md | Tester/Frontend báo; Leader phân tích & assign; Dev sửa; Tester xác nhận | Tất cả |
 | triage-round-N.md | Leader | Dev, người dùng |
+| deploy-report.md | DevOps (Docker: đã làm gì, kết quả chạy thử, URL) | Leader, người dùng |
 | summary.md | Leader | Người dùng |
 | pipeline.json | Công cụ: **không sửa** | |
 
@@ -60,11 +62,18 @@ BA: spec.md, spec-diagram.md
 
 ## Cấu trúc thư mục khi dự án còn trống
 ```
-backend/    ← API (mặc định Node.js + Express, trừ khi task/thiết kế yêu cầu khác)
+backend/    ← API (mặc định Node.js + Express + MySQL 8, trừ khi task/thiết kế yêu cầu khác)
 frontend/   ← UI (mặc định React + Vite + Tailwind CSS)
+docker-compose.yml, DEPLOY.md   ← DevOps dựng: mysql + backend + frontend (nginx)
 docs/       ← tài liệu
 ```
 Mỗi phần có README.md ghi cách cài và chạy (lệnh cụ thể, cổng mặc định).
+
+## Sẵn sàng để chạy bằng Docker (mọi thành viên tuân thủ)
+- Cấu hình chỉ đọc từ **biến môi trường** (không hardcode localhost, mật khẩu, cổng). Có `.env.example`.
+- Backend có `GET /api/health` (200 khi kết nối DB được); migration và seed chạy được bằng lệnh (vd `npm run migrate`, `npm run seed`), seed chạy lại nhiều lần không lỗi.
+- Frontend gọi API qua `VITE_API_URL` (hoặc biến tương đương), production dùng đường dẫn tương đối `/api`.
+- File `.sh` dùng xuống dòng LF.
 
 ## Quy tắc chung
 - Viết tài liệu bằng tiếng Việt, comment code bằng tiếng Anh.

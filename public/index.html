@@ -4,10 +4,10 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>AI Dev Team</title>
-<link rel="stylesheet" href="/vendor/tailwind.css?v=1795776669" />
-<script src="/vendor/marked.min.js?v=1795776669"></script>
-<script src="/vendor/mermaid.min.js?v=1795776669" defer></script>
-<script src="/vendor/purify.min.js?v=1795776669"></script>
+<link rel="stylesheet" href="/vendor/tailwind.css?v=1795782084" />
+<script src="/vendor/marked.min.js?v=1795782084"></script>
+<script src="/vendor/mermaid.min.js?v=1795782084" defer></script>
+<script src="/vendor/purify.min.js?v=1795782084"></script>
 <style>
   body { font-size: 16px; }
   .scrollbar-thin::-webkit-scrollbar { width: 8px; height: 8px; }
@@ -33,6 +33,8 @@
   </div>
   <div class="flex-1"></div>
   <span id="status" class="text-sm px-3 py-1 rounded-full bg-slate-100 text-slate-600">…</span>
+  <button id="btnDocker" class="text-sm px-3 py-2 rounded-lg border border-sky-300 text-sky-700 hover:bg-sky-50"
+          title="Build và chạy dự án bằng Docker (MySQL + Backend + Frontend)">🐳 Docker</button>
   <button id="btnDoctor" class="text-sm px-3 py-2 rounded-lg border border-violet-300 text-violet-700 hover:bg-violet-50"
           title="Công cụ chạy không đúng? Mô tả lỗi để Tool Doctor tự điều tra và sửa">🛠 Báo lỗi công cụ</button>
   <div class="relative">
@@ -245,6 +247,61 @@
   </div>
 </div>
 
+<!-- Docker -->
+<div id="dockerDlg" class="hidden fixed inset-0 z-50 bg-black/40 p-4 grid place-items-center">
+  <div class="bg-white rounded-2xl shadow-xl w-full max-w-4xl max-h-[90vh] overflow-auto scrollbar-thin">
+    <div class="flex items-center justify-between px-6 py-4 border-b">
+      <h3 class="text-lg font-semibold">🐳 Docker: chạy dự án đầy đủ (MySQL + Backend + Frontend)</h3>
+      <button id="dockerClose" class="px-3 py-1 rounded-lg hover:bg-slate-100">Đóng ✕</button>
+    </div>
+    <div class="p-6 space-y-6">
+      <div id="dkEngine" class="rounded-xl border px-4 py-3 text-sm">Đang kiểm tra Docker…</div>
+      <div id="dkApp" class="hidden"></div>
+
+      <section>
+        <div class="flex items-center justify-between mb-2">
+          <h4 class="font-semibold">Các service</h4>
+          <button id="dkRefresh" class="text-sm text-indigo-600 hover:underline">🔄 Làm mới</button>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-sm">
+            <thead class="text-left text-slate-500 border-b"><tr><th class="py-2 pr-3">Service</th><th class="py-2 pr-3">Trạng thái</th><th class="py-2 pr-3">Cổng</th><th class="py-2">Chi tiết</th></tr></thead>
+            <tbody id="dkServices"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="grid sm:grid-cols-2 gap-4">
+        <div class="rounded-xl border border-slate-200 p-4">
+          <h4 class="font-semibold mb-1">🤖 Dựng / cập nhật Docker bằng AI</h4>
+          <p class="text-sm text-slate-500 mb-3">DevOps đọc code, tạo docker-compose (MySQL, API, Frontend + nginx), Dockerfile, .env, DEPLOY.md rồi tự chạy thử.</p>
+          <label for="dkNote" class="sr-only">Yêu cầu thêm</label>
+          <input id="dkNote" class="w-full h-11 rounded-xl border border-slate-300 px-3 mb-3 focus:outline-none focus:ring-2 focus:ring-indigo-500" placeholder="Yêu cầu thêm (không bắt buộc), vd: thêm phpMyAdmin" />
+          <button id="dkAI" class="h-11 px-4 rounded-xl bg-indigo-600 text-white hover:bg-indigo-700">🤖 Dựng Docker bằng AI</button>
+        </div>
+        <div class="rounded-xl border border-slate-200 p-4">
+          <h4 class="font-semibold mb-1">⚙️ Điều khiển nhanh</h4>
+          <p class="text-sm text-slate-500 mb-3">Dùng khi dự án đã có docker-compose.yml.</p>
+          <div class="flex flex-wrap gap-2">
+            <button id="dkUp" class="h-11 px-4 rounded-xl bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50">▶ Build & chạy</button>
+            <button id="dkDown" class="h-11 px-4 rounded-xl border border-rose-300 text-rose-700 hover:bg-rose-50 disabled:opacity-50">⏹ Dừng</button>
+          </div>
+        </div>
+      </section>
+
+      <section>
+        <div class="flex flex-wrap items-center gap-2 mb-2">
+          <h4 class="font-semibold mr-2">📜 Log</h4>
+          <label for="dkLogSvc" class="sr-only">Service</label>
+          <select id="dkLogSvc" class="h-9 rounded-lg border border-slate-300 px-2 bg-white text-sm"><option value="">Tất cả</option></select>
+          <button id="dkLogs" class="h-9 px-3 rounded-lg border border-slate-300 hover:bg-slate-100 text-sm">Xem log</button>
+        </div>
+        <pre id="dkLogText" class="hidden text-xs whitespace-pre-wrap bg-slate-900 text-slate-100 rounded-xl p-4 max-h-80 overflow-auto scrollbar-thin"></pre>
+      </section>
+    </div>
+  </div>
+</div>
+
 <!-- Báo lỗi công cụ -->
 <div id="doctorDlg" class="hidden fixed inset-0 z-30 bg-black/40 p-4 grid place-items-center">
   <div class="bg-white rounded-2xl shadow-xl w-full max-w-lg p-5">
@@ -274,7 +331,7 @@
   </div>
 </div>
 
-<script src="/passkey.js?v=1795776669"></script>
+<script src="/passkey.js?v=1795782084"></script>
 <script>
 const AGENTS = {
   ba:             { label: 'BA',       desc: 'Phân tích yêu cầu, tiêu chí test',  color: 'amber'   },
@@ -282,13 +339,14 @@ const AGENTS = {
   backend:        { label: 'Backend',  desc: 'Xây API, database, unit test, sửa bug',  color: 'emerald' },
   frontend:       { label: 'Frontend', desc: 'Xây giao diện, ghép API, sửa bug',       color: 'sky'     },
   tester:         { label: 'Tester',   desc: 'Viết test case, kiểm thử, báo bug',  color: 'rose'    },
+  devops:         { label: 'DevOps', desc: 'Đóng gói Docker: MySQL + API + Frontend', color: 'teal' },
   doctor:         { label: 'Tool Doctor', desc: 'Tự điều tra & sửa lỗi của công cụ', color: 'violet' },
   assistant:      { label: 'Trợ lý', desc: 'Hỏi nhanh / sửa nhỏ', color: 'slate' },
 };
 const BADGE = {
   amber: 'bg-amber-100 text-amber-800', indigo: 'bg-indigo-100 text-indigo-800',
   emerald: 'bg-emerald-100 text-emerald-800', sky: 'bg-sky-100 text-sky-800',
-  rose: 'bg-rose-100 text-rose-800', slate: 'bg-slate-100 text-slate-700', violet: 'bg-violet-100 text-violet-800',
+  rose: 'bg-rose-100 text-rose-800', slate: 'bg-slate-100 text-slate-700', violet: 'bg-violet-100 text-violet-800', teal: 'bg-teal-100 text-teal-800',
 };
 const EXAMPLES = [
   ['Quản lý sản phẩm', 'Làm trang quản lý sản phẩm: xem danh sách, thêm, sửa, xoá, tìm kiếm theo tên.'],
@@ -373,7 +431,7 @@ function agentOf(key) { return AGENTS[key] ? key : 'leader'; }
 // ---------- pipeline ----------
 function renderPipeline() {
   $('roundInfo').textContent = st.round ? `🐞 Vòng sửa lỗi ${st.round}/${st.maxRounds}` : '';
-  $('pipeline').innerHTML = ['ba', 'leader', 'backend', 'frontend', 'tester', 'doctor'].map(k => {
+  $('pipeline').innerHTML = ['ba', 'leader', 'backend', 'frontend', 'tester', 'devops', 'doctor'].map(k => {
     const a = AGENTS[k], s = st.steps[k] || 'wait';
     const icon = s === 'done' ? '<span class="text-emerald-600">✔</span>'
                : s === 'run'  ? '<span class="pulse-dot text-indigo-600">●</span>'
@@ -435,11 +493,11 @@ function addActivity(agentKey, text, tone = 'normal') {
   scrollDown();
 }
 const DIAGRAM_FILES = /diagram|design/;
-function addDocs(agentKey, dir, files) {
-  if (!files || !files.length) return;
+function addDocs(agentKey, paths) {
+  if (!paths || !paths.length) return;
   st.lastBlock = null;
   const a = AGENTS[agentKey] || { label: agentKey, color: 'slate' };
-  const chips = files.map(f => `<button class="file inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border ${DIAGRAM_FILES.test(f) ? 'border-violet-300 bg-violet-50 text-violet-800' : 'border-slate-300 bg-white'} hover:shadow-sm" data-p="${esc(dir + '/' + f)}">${DIAGRAM_FILES.test(f) ? '📊' : '📄'} ${esc(f)}</button>`).join(' ');
+  const chips = paths.map(p => { const f = p.split('/').pop(); return `<button class="file inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border ${DIAGRAM_FILES.test(f) ? 'border-violet-300 bg-violet-50 text-violet-800' : 'border-slate-300 bg-white'} hover:shadow-sm" data-p="${esc(p)}">${DIAGRAM_FILES.test(f) ? '📊' : /docker|compose|deploy/i.test(f) ? '🐳' : '📄'} ${esc(f)}</button>`; }).join(' ');
   $('messages').insertAdjacentHTML('beforeend',
     `<div class="flex flex-wrap items-center gap-2 text-sm px-1"><span class="text-xs font-semibold px-2 py-0.5 rounded ${BADGE[a.color]}">${esc(a.label)}</span><span class="text-slate-500">bàn giao:</span>${chips}</div>`);
   scrollDown();
@@ -470,10 +528,10 @@ function describeTool(name, input = {}) {
 function resumeBtn(slug) {
   return slug ? `<button class="btn-resume mt-2 px-3 py-1.5 rounded-lg bg-indigo-600 text-white hover:bg-indigo-700" data-slug="${esc(slug)}">▶ Tiếp tục quy trình</button>` : '';
 }
-const STAGE_NAME = { ba: 'BA phân tích', design: 'Leader thiết kế', build: 'Backend & Frontend xây dựng', integrate: 'Ghép UI + API', test: 'Tester kiểm thử', fixloop: 'Vòng sửa lỗi', summary: 'Tổng kết' };
+const STAGE_NAME = { ba: 'BA phân tích', design: 'Leader thiết kế', build: 'Backend & Frontend xây dựng', integrate: 'Ghép UI + API', test: 'Tester kiểm thử', fixloop: 'Vòng sửa lỗi', deploy: 'DevOps đóng gói Docker', summary: 'Tổng kết' };
 
 function handle(ev) {
-  const top = st.runKind === 'doctor' ? 'doctor' : (st.pipelineActive ? 'leader' : 'assistant');
+  const top = st.runKind === 'doctor' ? 'doctor' : st.runKind === 'docker' ? 'devops' : (st.pipelineActive ? 'leader' : 'assistant');
   const who = AGENTS[ev.agent] ? ev.agent : top;
   switch (ev.type) {
     case 'pipeline':
@@ -487,7 +545,7 @@ function handle(ev) {
       st.stageTitle[ev.agent] = label;
       setStep(ev.agent, ev.status === 'skip' ? 'done' : ev.status);
       if (ev.status === 'run') addActivity(ev.agent, '▶ ' + label);
-      else if (ev.status === 'done') { addActivity(ev.agent, '✔ Xong: ' + label, 'good'); addDocs(ev.agent, ev.dir, ev.files); }
+      else if (ev.status === 'done') { addActivity(ev.agent, '✔ Xong: ' + label, 'good'); addDocs(ev.agent, [...(ev.files || []).map(f => `${ev.dir}/${f}`), ...(ev.rootFiles || [])]); }
       else if (ev.status === 'skip') addActivity(ev.agent, '↷ Đã làm xong trước đó: ' + label);
       else addActivity(ev.agent, '✖ Chưa xong: ' + label + (ev.missing?.length ? ` (thiếu ${ev.missing.join(', ')})` : ''), 'error');
       break;
@@ -522,6 +580,19 @@ function handle(ev) {
       break;
     case 'chat_session':
       st.sessionId = ev.sessionId;
+      break;
+    case 'docker_log':
+      addActivity(who, ev.text, ev.error ? 'error' : 'normal');
+      break;
+    case 'docker_result':
+      addNotice(ev.ok
+        ? (ev.action === 'up'
+            ? `🐳 Docker đã chạy.${ev.status?.appUrl ? ` Mở app: <a class="underline font-medium" href="${esc(ev.status.appUrl)}" target="_blank" rel="noopener">${esc(ev.status.appUrl)}</a>` : ''}`
+            : '🐳 Đã dừng các container Docker.')
+        : `⚠️ Lệnh Docker bị lỗi. Xem log phía trên, hoặc bấm 🐳 Docker → <b>Dựng Docker bằng AI</b> để DevOps tự sửa.`, ev.ok ? 'ok' : 'error');
+      break;
+    case 'docker_changed':
+      dockerSummary();
       break;
     case 'token_switch':
       addNotice(ev.to
@@ -674,9 +745,10 @@ function setBusy(b) {
   $('btnSend').classList.toggle('hidden', b);
   $('btnStop').classList.toggle('hidden', !b);
   $('btnDoctor').disabled = b;
+  $('btnDocker').disabled = b;
   $('input').disabled = b;
   const doc = st.runKind === 'doctor';
-  $('status').textContent = b ? (doc ? '● Tool Doctor đang sửa lỗi…' : '● Đội đang làm việc…') : '● Sẵn sàng';
+  $('status').textContent = b ? (doc ? '● Tool Doctor đang sửa lỗi…' : st.runKind === 'docker' ? '● Đang chạy Docker…' : '● Đội đang làm việc…') : '● Sẵn sàng';
   $('status').className = 'text-sm px-3 py-1 rounded-full ' +
     (b ? (doc ? 'bg-violet-100 text-violet-700' : 'bg-indigo-100 text-indigo-700') : 'bg-emerald-100 text-emerald-700');
 }
@@ -905,6 +977,71 @@ document.addEventListener('click', async e => {
     if (d) { if (!confirm(`Xoá token "${d.dataset.name}"?`)) return; const r = await api('/api/tokens/delete', { id: d.dataset.id }); renderTokens(r.tokens); msg('tokMsg', '✔ Đã xoá.', true); }
   } catch (err) { msg('tokMsg', err.message); }
 });
+
+// ---------- Docker ----------
+const DK_STATE = { running: 'bg-emerald-100 text-emerald-800', exited: 'bg-rose-100 text-rose-800', restarting: 'bg-amber-100 text-amber-800', created: 'bg-slate-100 text-slate-700' };
+async function loadDocker() {
+  $('dkEngine').textContent = 'Đang kiểm tra Docker…';
+  let d;
+  try { d = await (await fetch('/api/docker/status', { cache: 'no-store' })).json(); } catch { d = { engine: 'unknown' }; }
+  const eng = {
+    running: ['border-emerald-200 bg-emerald-50 text-emerald-800', `✔ Docker đang chạy (phiên bản ${esc(d.version || '')}).`],
+    not_running: ['border-amber-200 bg-amber-50 text-amber-900', '⚠️ Đã cài Docker nhưng <b>Docker Desktop chưa mở</b>. Hãy mở Docker Desktop, đợi báo "Engine running" rồi bấm Làm mới.'],
+    not_installed: ['border-rose-200 bg-rose-50 text-rose-800', '✖ Máy chưa cài Docker. Tải <a class="underline" target="_blank" rel="noopener" href="https://www.docker.com/products/docker-desktop/">Docker Desktop</a>, cài xong mở lên rồi bấm Làm mới. (AI vẫn có thể tạo sẵn file Docker.)'],
+    unknown: ['border-slate-200 bg-slate-50 text-slate-700', 'Không kiểm tra được Docker.'],
+  }[d.engine] || ['border-slate-200', ''];
+  $('dkEngine').className = 'rounded-xl border px-4 py-3 text-sm ' + eng[0];
+  $('dkEngine').innerHTML = eng[1] + (d.engine === 'running' ? (d.composeFile ? ` Dự án có <code>${esc(d.composeFile)}</code>.` : ' Dự án <b>chưa có</b> docker-compose.yml: bấm "Dựng Docker bằng AI".') : '');
+  $('dkApp').classList.toggle('hidden', !d.appUrl);
+  $('dkApp').innerHTML = d.appUrl ? `<a href="${esc(d.appUrl)}" target="_blank" rel="noopener" class="flex items-center justify-between rounded-xl bg-emerald-600 text-white px-5 py-4 hover:bg-emerald-700"><span class="font-medium">🚀 Mở ứng dụng đang chạy</span><span class="font-mono text-sm">${esc(d.appUrl)}</span></a>` : '';
+  const svcs = d.services || [];
+  $('dkServices').innerHTML = svcs.length ? svcs.map(x => `<tr class="border-b last:border-0">
+      <td class="py-2 pr-3 font-medium">${esc(x.service)}</td>
+      <td class="py-2 pr-3"><span class="text-xs px-2 py-0.5 rounded ${DK_STATE[x.state] || 'bg-slate-100 text-slate-700'}">${esc(x.state)}${x.health ? ' · ' + esc(x.health) : ''}</span></td>
+      <td class="py-2 pr-3">${x.ports.map(pt => `<a class="text-indigo-600 underline" target="_blank" rel="noopener" href="http://localhost:${pt}">${pt}</a>`).join(', ') || '—'}</td>
+      <td class="py-2 text-slate-500">${esc(x.status)}</td></tr>`).join('')
+    : `<tr><td colspan="4" class="py-3 text-slate-500">${d.composeFile ? 'Chưa có container nào. Bấm ▶ Build & chạy.' : 'Chưa có cấu hình Docker.'}</td></tr>`;
+  $('dkLogSvc').innerHTML = '<option value="">Tất cả</option>' + svcs.map(x => `<option>${esc(x.service)}</option>`).join('');
+  $('dkUp').disabled = $('dkDown').disabled = !(d.engine === 'running' && d.composeFile);
+  return d;
+}
+async function dockerSummary() {
+  try {
+    const d = await (await fetch('/api/docker/status', { cache: 'no-store' })).json();
+    if (d.appUrl) addNotice(`🐳 Ứng dụng đang chạy bằng Docker: <a class="underline font-medium" href="${esc(d.appUrl)}" target="_blank" rel="noopener">${esc(d.appUrl)}</a>`);
+  } catch {}
+}
+function openDocker() { $('userMenu').classList.add('hidden'); $('dkLogText').classList.add('hidden'); $('dockerDlg').classList.remove('hidden'); loadDocker(); }
+$('btnDocker').onclick = openDocker;
+$('dockerClose').onclick = () => $('dockerDlg').classList.add('hidden');
+$('dkRefresh').onclick = loadDocker;
+$('dkAI').onclick = () => {
+  if (st.busy) return alert('Đang có việc chạy. Hãy đợi xong hoặc bấm Dừng.');
+  const note = $('dkNote').value.trim();
+  $('dockerDlg').classList.add('hidden'); hideEmpty();
+  addUser('🐳 Dựng/cập nhật Docker cho dự án' + (note ? ': ' + note : ''));
+  $('dkNote').value = '';
+  runJob('run', '/api/run', { mode: 'docker', message: note });
+};
+$('dkUp').onclick = () => {
+  if (st.busy) return alert('Đang có việc chạy. Hãy đợi xong hoặc bấm Dừng.');
+  $('dockerDlg').classList.add('hidden'); hideEmpty(); addUser('🐳 Build & chạy Docker');
+  runJob('docker', '/api/docker/up', {});
+};
+$('dkDown').onclick = () => {
+  if (st.busy) return alert('Đang có việc chạy. Hãy đợi xong hoặc bấm Dừng.');
+  if (!confirm('Dừng tất cả container của dự án? (Dữ liệu MySQL vẫn được giữ)')) return;
+  $('dockerDlg').classList.add('hidden'); hideEmpty(); addUser('🐳 Dừng Docker');
+  runJob('docker', '/api/docker/down', {});
+};
+$('dkLogs').onclick = async () => {
+  $('dkLogText').classList.remove('hidden'); $('dkLogText').textContent = 'Đang tải log…';
+  try {
+    const d = await (await fetch('/api/docker/logs?service=' + encodeURIComponent($('dkLogSvc').value), { cache: 'no-store' })).json();
+    $('dkLogText').textContent = d.text || d.error || '';
+    $('dkLogText').scrollTop = $('dkLogText').scrollHeight;
+  } catch (e) { $('dkLogText').textContent = 'Không tải được log: ' + e.message; }
+};
 
 // ---------- init ----------
 $('examples').innerHTML = EXAMPLES.map(([t, d]) =>

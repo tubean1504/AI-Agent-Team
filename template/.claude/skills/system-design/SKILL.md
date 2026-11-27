@@ -31,13 +31,18 @@ Mục tiêu: từ `spec.md`, tạo `system-design.md` đủ rõ để Backend v�
 ## 6. Luồng xử lý chính (mermaid sequenceDiagram cho 2–4 use case quan trọng nhất)
 ## 7. Xác thực & phân quyền (cơ chế, vai trò, ma trận quyền nếu có)
 ## 8. Xử lý lỗi & validate (định dạng lỗi chung, validate ở FE và BE)
-## 9. Cấu hình & môi trường (biến .env, cổng mặc định: BE 3001, FE 5173 trừ khi dự án đã có)
+## 9. Cấu hình & môi trường
+   - Mọi cấu hình đọc từ biến môi trường: DB_HOST, DB_PORT, DB_USER, DB_PASSWORD, DB_NAME, PORT, JWT_SECRET...
+   - Cổng khi dev: BE 3001, FE 5173. Khi chạy Docker: FE 8080, BE 8081, MySQL 3307. Tránh cổng 3000 (của AI Dev Team)
+   - Backend có `GET /api/health`; frontend gọi API qua biến `VITE_API_URL` (dev: http://localhost:3001/api, Docker: /api)
+## 9b. Triển khai (Docker Compose: mysql + backend + frontend/nginx; DevOps sẽ dựng theo skill docker-deploy)
 ## 10. Bảo mật (SQL injection, XSS, CSRF, mật khẩu, secret, CORS)
 ## 11. Phi chức năng (hiệu năng, phân trang, giới hạn dữ liệu, logging)
 ## 12. Rủi ro & quyết định mở
 ```
 
 ## Nguyên tắc
-- Đơn giản trước; mọi thứ phải chạy được trên máy Windows của người mới (ưu tiên SQLite/MySQL có sẵn,
-  không bắt buộc Docker trừ khi dự án đã dùng).
+- Đơn giản trước; mọi thứ phải chạy được trên máy Windows của người mới.
+- Database mặc định **MySQL 8** (dev có thể chạy MySQL bằng `docker compose up -d mysql`), trừ khi dự án đã dùng DB khác.
+  Test tự động có thể dùng DB riêng (MySQL test schema hoặc SQLite in-memory nếu ORM hỗ trợ cả hai).
 - Đặt tên nhất quán giữa system-design, db-design và api-contract.

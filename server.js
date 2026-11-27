@@ -21,7 +21,9 @@ const CLAUDE_BIN = resolveClaudeBin();
 const pipeline = require('./pipeline')({
   workspace: WORKSPACE, templateDir: path.join(ROOT, 'template'),
   maxRounds: Math.max(1, Number(process.env.MAX_FIX_ROUNDS) || 3),
+  deploy: (process.env.DOCKER_DEPLOY || 'on').toLowerCase() !== 'off',
 });
+const DOCKER_BIN = process.env.DOCKER_BIN || 'docker';
 const IS_WIN = process.platform === 'win32';
 const LOGS = path.join(ROOT, 'logs');
 const BACKUPS = path.join(ROOT, 'backups');
@@ -271,7 +273,22 @@ function startJob(res, { kind, user, run, onFinish, afterEnd }) {
     return { ok: false, sessionId };
   };
 
-  const ctx = { send, runAgent, user, stopped: () => job.stopped };
+  // Chạy một lệnh thường (docker...) và stream từng dòng output về giao diện
+  const runCmd = (cmd, args, { agent = 'devops', cwd = WORKSPACE } = {}) => new Promise(resolve => {
+    if (job.stopped) return resolve({ code: null, stopped: true });
+    let child;
+    try { child = spawn(cmd, args, { cwd, env: process.env, windowsHide: true }); }
+    catch (e) { send({ type: 'docker_log', agent, text: e.message, error: true }); return resolve({ code: -1 }); }
+    job.children.add(child);
+    const onData = d => { for (const line of String(d).split(/\r?\n/)) if (line.trim()) send({ type: 'docker_log', agent, text: line.slice(0, 500) }); };
+    child.stdout.on('data', onData);
+    child.stderr.on('data', onData);
+    child.on('error', e => send({ type: 'docker_log', agent, error: true,
+      text: e.code === 'ENOENT' ? 'Không tìm thấy lệnh docker. Hãy cài Docker Desktop: https://www.docker.com/products/docker-desktop/' : e.message }));
+    child.on('close', code => { job.children.delete(child); resolve({ code, stopped: job.stopped }); });
+  });
+
+  const ctx = { send, runAgent, runCmd, user, stopped: () => job.stopped };
   (async () => {
     try {
       await run(ctx);
@@ -306,9 +323,9 @@ function stopJob(job) {
 
 // ---------- đội agent ----------
 function runTeam(res, body, user) {
-  const mode = body.mode === 'feature' || body.mode === 'resume' ? body.mode : 'chat';
+  const mode = ['feature', 'resume', 'docker'].includes(body.mode) ? body.mode : 'chat';
   const message = String(body.message || '').trim();
-  if (mode !== 'resume' && !message) return json(res, 400, { error: 'Bạn chưa nhập yêu cầu.' });
+  if (!['resume', 'docker'].includes(mode) && !message) return json(res, 400, { error: 'Bạn chưa nhập yêu cầu.' });
   if (current) return json(res, 409, { error: 'Đang có việc chạy. Hãy đợi xong hoặc bấm Dừng.' });
   if (!tokens.hasAny()) {
     return json(res, 400, { error: 'Không còn Claude token dùng được. Super Admin hãy vào menu 🔑 Claude token để thêm hoặc bật lại token.' });
@@ -327,6 +344,10 @@ function runTeam(res, body, user) {
       st = pipeline.create(message, user);
     }
     return startJob(res, { kind: 'run', user, run: ctx => pipeline.execute(ctx, st) });
+  }
+
+  if (mode === 'docker') {
+    return startJob(res, { kind: 'run', user, run: ctx => pipeline.runDevops(ctx, message) });
   }
 
   // Hỏi nhanh: một session trợ lý riêng (giữ ngữ cảnh qua sessionId phía trình duyệt)
@@ -462,6 +483,37 @@ function checkToken(id) {
   });
 }
 
+// ---------- Docker của dự án trong WORKSPACE ----------
+function dockerExec(args, timeout = 30000) {
+  return new Promise(resolve => {
+    execFile(DOCKER_BIN, args, { cwd: WORKSPACE, timeout, maxBuffer: 20 * 1024 * 1024, windowsHide: true }, (err, stdout, stderr) => {
+      resolve({ code: err ? (err.code === 'ENOENT' ? 'ENOENT' : (typeof err.code === 'number' ? err.code : 1)) : 0, stdout: String(stdout || ''), stderr: String(stderr || '') });
+    });
+  });
+}
+const composeFile = () => ['docker-compose.yml', 'docker-compose.yaml', 'compose.yml', 'compose.yaml'].find(f => fs.existsSync(path.join(WORKSPACE, f))) || null;
+
+async function dockerStatus() {
+  const out = { engine: 'unknown', version: null, composeFile: composeFile(), services: [], appUrl: null };
+  const v = await dockerExec(['version', '--format', '{{.Server.Version}}'], 15000);
+  if (v.code === 'ENOENT') { out.engine = 'not_installed'; return out; }
+  if (v.code !== 0) { out.engine = 'not_running'; out.detail = (v.stderr || v.stdout).trim().slice(0, 300); return out; }
+  out.engine = 'running';
+  out.version = v.stdout.trim();
+  if (!out.composeFile) return out;
+  const ps = await dockerExec(['compose', 'ps', '-a', '--format', 'json'], 20000);
+  let rows = [];
+  const txt = ps.stdout.trim();
+  try { rows = txt.startsWith('[') ? JSON.parse(txt) : txt.split(/\r?\n/).filter(Boolean).map(l => JSON.parse(l)); } catch {}
+  out.services = rows.map(r => ({
+    service: r.Service || r.Name, state: r.State, health: r.Health || '', status: r.Status || '',
+    ports: [...new Set((r.Publishers || []).filter(x => x.PublishedPort).map(x => x.PublishedPort))],
+  }));
+  const fe = out.services.find(x => /front|web|nginx|client|ui/i.test(x.service) && x.state === 'running' && x.ports.length);
+  if (fe) out.appUrl = `http://localhost:${fe.ports[0]}`;
+  return out;
+}
+
 // ---------- http ----------
 
 function listTree(dir, base = '', out = [], depth = 0) {
@@ -558,6 +610,28 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === 'POST' && url.pathname === '/api/run') return runTeam(res, await readBody(req), user);
     if (req.method === 'POST' && url.pathname === '/api/doctor') return runDoctor(res, await readBody(req), user);
+    // ----- Docker -----
+    if (req.method === 'GET' && url.pathname === '/api/docker/status') return json(res, 200, await dockerStatus());
+    if (req.method === 'GET' && url.pathname === '/api/docker/logs') {
+      const svc = String(url.searchParams.get('service') || '');
+      if (svc && !/^[\w.-]+$/.test(svc)) return json(res, 400, { error: 'Tên service không hợp lệ' });
+      const r = await dockerExec(['compose', 'logs', '--no-color', '--tail', '300', ...(svc ? [svc] : [])], 30000);
+      return json(res, 200, { text: (r.stdout + r.stderr).slice(-200000) || '(chưa có log)' });
+    }
+    if (req.method === 'POST' && ['/api/docker/up', '/api/docker/down'].includes(url.pathname)) {
+      if (current) return json(res, 409, { error: 'Đang có việc chạy. Hãy đợi xong hoặc bấm Dừng.' });
+      if (!composeFile()) return json(res, 400, { error: 'Dự án chưa có docker-compose.yml. Hãy bấm "Dựng Docker bằng AI" trước.' });
+      const up = url.pathname.endsWith('/up');
+      return startJob(res, {
+        kind: 'docker', user,
+        run: async ctx => {
+          ctx.send({ type: 'stage', key: 'docker', agent: 'devops', status: 'run', title: up ? 'docker compose up -d --build' : 'docker compose down' });
+          const r = await ctx.runCmd(DOCKER_BIN, up ? ['compose', 'up', '-d', '--build'] : ['compose', 'down']);
+          ctx.send({ type: 'stage', key: 'docker', agent: 'devops', status: r.code === 0 ? 'done' : 'error', title: up ? 'Build & chạy Docker' : 'Dừng Docker' });
+          ctx.send({ type: 'docker_result', ok: r.code === 0, action: up ? 'up' : 'down', status: await dockerStatus() });
+        },
+      });
+    }
     if (req.method === 'POST' && url.pathname === '/api/stop') { stopJob(current); return json(res, 200, { ok: true }); }
     if (req.method === 'GET' && url.pathname === '/api/pipeline/latest') {
       const st = pipeline.latest();

@@ -57,7 +57,8 @@ Mỗi thành viên chạy trong **một session Claude riêng**. Họ không nó
 | 4. Ghép UI + API | Frontend | handoff-backend.md | bugs.md (nếu lỗi) |
 | 5. Kiểm thử | Tester | spec, contract, handoff | testcases.md, test-report.md, bugs.md |
 | 6. Vòng sửa lỗi (tối đa `MAX_FIX_ROUNDS`) | Leader → Backend/Frontend → Tester | bugs.md | Leader: root cause + assign (triage-round-N.md) · Dev: sửa (Fixed) · Tester: Verified/Reopened |
-| 7. Tổng kết | Leader | tất cả | summary.md |
+| 7. Docker | DevOps | thiết kế, handoff, code | docker-compose.yml, Dockerfile, DEPLOY.md, deploy-report.md |
+| 8. Tổng kết | Leader | tất cả | summary.md |
 
 - Mỗi người **giữ session của mình** suốt quy trình. Ví dụ Leader nhớ thiết kế của mình khi phân tích bug.
 - Trạng thái lưu trong `pipeline.json`. Nếu bị dừng hoặc lỗi giữa chừng, bấm **▶ Tiếp tục quy trình**:
@@ -86,6 +87,18 @@ Mỗi thành viên chạy trong **một session Claude riêng**. Họ không nó
   checklist UI chuẩn. Ảnh chụp lưu ở `docs\features\<tên>\screenshots\`.
 - Frontend viết unit test bằng Vitest + Testing Library + MSW (mock API theo contract).
 - Tắt Playwright MCP: `PLAYWRIGHT_MCP=off` trong `.env`.
+
+## 🐳 Docker: chạy dự án đầy đủ (MySQL + Backend + Frontend)
+- Cuối mỗi quy trình, **DevOps** tự đóng gói dự án: `docker-compose.yml` (MySQL 8.4, Backend API, Frontend chạy bằng nginx
+  và proxy `/api`), Dockerfile, `.env`, `DEPLOY.md`. Nếu máy có Docker, DevOps chạy thử luôn và để app chạy sẵn.
+- Nút **🐳 Docker** trên thanh trên cùng:
+  - Xem trạng thái từng service và nút **🚀 Mở ứng dụng đang chạy** (mặc định http://localhost:8080)
+  - **🤖 Dựng Docker bằng AI**: DevOps tạo hoặc cập nhật cấu hình cho toàn dự án (có thể ghi thêm yêu cầu, ví dụ "thêm phpMyAdmin")
+  - **▶ Build & chạy** (`docker compose up -d --build`), **⏹ Dừng** (`docker compose down`, vẫn giữ dữ liệu MySQL), **📜 Xem log**
+- Cổng mặc định: Frontend 8080, Backend 8081, MySQL 3307 (đổi trong `<WORKSPACE>\.env`).
+- Cần cài **Docker Desktop** (https://www.docker.com/products/docker-desktop/) và mở nó lên trước. Chưa có Docker thì AI vẫn tạo sẵn file.
+- Deploy lên server Linux: làm theo `DEPLOY.md` mà DevOps viết trong dự án.
+- Tắt bước Docker trong quy trình: `DOCKER_DEPLOY=off`.
 
 ## Cách dùng
 - **🧩 Làm tính năng mới:** cả đội chạy đủ quy trình; tiến độ hiện ở cột trái.
