@@ -1,0 +1,14 @@
+{
+  "name": "ai-dev-team-app",
+  "version": "1.0.0",
+  "description": "Giao diện chat điều khiển đội agent BA / Leader / Backend / Frontend / Tester chạy trên Claude Code",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "UNLICENSED",
+  "private": true
+}

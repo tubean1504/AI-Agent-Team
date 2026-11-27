@@ -1,0 +1,16 @@
+{
+  "permissions": {
+    "allow": [
+      "Read", "Write", "Edit", "Glob", "Grep", "Task", "TodoWrite", "WebSearch", "WebFetch",
+      "Bash(npm:*)", "Bash(npx:*)", "Bash(pnpm:*)", "Bash(yarn:*)", "Bash(node:*)",
+      "Bash(php:*)", "Bash(composer:*)", "Bash(mvn:*)", "Bash(./mvnw:*)", "Bash(./gradlew:*)",
+      "Bash(java:*)", "Bash(python:*)", "Bash(pip:*)",
+      "Bash(curl:*)", "Bash(mkdir:*)", "Bash(ls:*)", "Bash(cat:*)",
+      "Bash(git status)", "Bash(git diff:*)", "Bash(git init)"
+    ],
+    "deny": [
+      "Read(./.env)", "Read(./.env.*)",
+      "Bash(git push:*)", "Bash(rm -rf:*)"
+    ]
+  }
+}

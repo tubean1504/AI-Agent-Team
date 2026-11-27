@@ -1,0 +1,997 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>AI Dev Team</title>
+<link rel="stylesheet" href="/vendor/tailwind.css?v=1795776669" />
+<script src="/vendor/marked.min.js?v=1795776669"></script>
+<script src="/vendor/mermaid.min.js?v=1795776669" defer></script>
+<script src="/vendor/purify.min.js?v=1795776669"></script>
+<style>
+  body { font-size: 16px; }
+  .scrollbar-thin::-webkit-scrollbar { width: 8px; height: 8px; }
+  .scrollbar-thin::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 8px; }
+  details > summary { list-style: none; cursor: pointer; }
+  details > summary::-webkit-details-marker { display: none; }
+  .pulse-dot { animation: pulse 1.4s ease-in-out infinite; }
+  @keyframes pulse { 0%,100% { opacity: 1 } 50% { opacity: .35 } }
+  .prose pre { background: #0f172a; color: #e2e8f0; }
+</style>
+</head>
+<body class="bg-slate-50 text-slate-800 h-screen flex flex-col">
+
+<!-- Header -->
+<header class="h-14 shrink-0 bg-white border-b border-slate-200 flex items-center gap-3 px-4">
+  <button id="btnMenu" class="lg:hidden p-2 rounded-lg hover:bg-slate-100" aria-label="Mở menu">☰</button>
+  <div class="flex items-center gap-2">
+    <div class="w-8 h-8 rounded-lg bg-indigo-600 text-white grid place-items-center font-bold">AI</div>
+    <div>
+      <div class="font-semibold leading-tight">AI Dev Team</div>
+      <div id="wsPath" class="text-xs text-slate-500 leading-tight truncate max-w-[50vw]">Đang tải…</div>
+    </div>
+  </div>
+  <div class="flex-1"></div>
+  <span id="status" class="text-sm px-3 py-1 rounded-full bg-slate-100 text-slate-600">…</span>
+  <button id="btnDoctor" class="text-sm px-3 py-2 rounded-lg border border-violet-300 text-violet-700 hover:bg-violet-50"
+          title="Công cụ chạy không đúng? Mô tả lỗi để Tool Doctor tự điều tra và sửa">🛠 Báo lỗi công cụ</button>
+  <div class="relative">
+    <button id="btnUserMenu" class="flex items-center gap-2 text-sm pl-2 pr-3 py-1.5 rounded-lg border border-slate-300 hover:bg-slate-100" aria-haspopup="true">
+      <span class="w-7 h-7 rounded-full bg-slate-200 grid place-items-center">👤</span>
+      <span id="meName" class="max-w-[120px] truncate">…</span>
+    </button>
+    <div id="userMenu" class="hidden absolute right-0 mt-2 w-56 bg-white rounded-xl shadow-lg border border-slate-200 py-1 z-40">
+      <div class="px-4 py-2 border-b border-slate-100">
+        <div id="meName2" class="font-medium truncate"></div>
+        <div id="meRole" class="text-xs text-slate-500"></div>
+      </div>
+      <button id="btnAccount" class="w-full text-left px-4 py-2 hover:bg-slate-50">🔐 Tài khoản & Passkey</button>
+      <button id="btnUsers" class="hidden w-full text-left px-4 py-2 hover:bg-slate-50">👥 Quản lý người dùng</button>
+      <button id="btnTokens" class="hidden w-full text-left px-4 py-2 hover:bg-slate-50">🔑 Claude token</button>
+      <button id="btnLogout" class="w-full text-left px-4 py-2 hover:bg-slate-50 text-rose-600">↩ Đăng xuất</button>
+    </div>
+  </div>
+  <button id="btnNew" class="text-sm px-3 py-2 rounded-lg border border-slate-300 hover:bg-slate-100"
+          title="Bắt đầu cuộc trò chuyện mới (agent sẽ không nhớ nội dung cũ)">+ Trò chuyện mới</button>
+</header>
+
+<div class="flex-1 flex min-h-0">
+  <!-- Sidebar -->
+  <aside id="sidebar" class="hidden lg:flex w-80 shrink-0 bg-white border-r border-slate-200 flex-col min-h-0
+                              fixed lg:static inset-y-14 left-0 z-20 shadow-lg lg:shadow-none">
+    <section class="p-4 border-b border-slate-200">
+      <h2 class="text-sm font-semibold text-slate-500 uppercase tracking-wide mb-1">Tiến độ của đội</h2>
+      <div id="roundInfo" class="text-xs font-medium text-rose-700 mb-2 min-h-[1rem]"></div>
+      <ol id="pipeline" class="space-y-2"></ol>
+    </section>
+    <section class="p-4 flex-1 min-h-0 flex flex-col">
+      <div class="flex items-center justify-between mb-2">
+        <h2 class="text-sm font-semibold text-slate-500 uppercase tracking-wide">Tài liệu & code</h2>
+        <button id="btnRefresh" class="text-sm text-indigo-600 hover:underline">Làm mới</button>
+      </div>
+      <p class="text-xs text-slate-500 mb-2">Bấm vào file để xem nội dung.</p>
+      <div id="tree" class="flex-1 overflow-auto scrollbar-thin text-sm"></div>
+    </section>
+  </aside>
+
+  <!-- Chat -->
+  <main class="flex-1 flex flex-col min-w-0">
+    <div id="scroll" class="flex-1 overflow-y-auto scrollbar-thin">
+      <div id="messages" class="max-w-3xl mx-auto px-4 py-6 space-y-4"></div>
+      <div id="empty" class="max-w-3xl mx-auto px-4 py-10">
+        <h1 class="text-2xl font-semibold mb-2">Xin chào 👋 Bạn muốn làm tính năng gì?</h1>
+        <p class="text-slate-600 mb-6">
+          Hãy mô tả yêu cầu bằng lời bình thường. Đội AI gồm <b>BA</b> (phân tích), <b>Leader</b> (chia việc),
+          <b>Backend</b>, <b>Frontend</b> và <b>Tester</b> sẽ lần lượt làm và báo tiến độ ở cột bên trái.
+        </p>
+        <div class="grid sm:grid-cols-2 gap-3" id="examples"></div>
+      </div>
+    </div>
+
+    <!-- Composer -->
+    <div class="border-t border-slate-200 bg-white">
+      <div class="max-w-3xl mx-auto px-4 py-3">
+        <div class="flex flex-wrap gap-2 mb-2" role="radiogroup" aria-label="Chế độ">
+          <button data-mode="feature" class="mode-btn text-sm px-3 py-1.5 rounded-full border">🧩 Làm tính năng mới (cả đội)</button>
+          <button data-mode="chat" class="mode-btn text-sm px-3 py-1.5 rounded-full border">💬 Hỏi nhanh / sửa nhỏ</button>
+        </div>
+        <p id="modeHint" class="text-xs text-slate-500 mb-2"></p>
+        <div class="flex items-end gap-2">
+          <label for="input" class="sr-only">Nhập yêu cầu</label>
+          <textarea id="input" rows="2"
+            class="flex-1 resize-none rounded-xl border border-slate-300 px-4 py-3 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            placeholder="Ví dụ: Làm trang đăng nhập bằng email và mật khẩu, có nút quên mật khẩu"></textarea>
+          <button id="btnSend" class="h-12 px-5 rounded-xl bg-indigo-600 text-white font-medium hover:bg-indigo-700 disabled:opacity-50">Gửi</button>
+          <button id="btnStop" class="hidden h-12 px-5 rounded-xl bg-rose-600 text-white font-medium hover:bg-rose-700">Dừng</button>
+        </div>
+        <p class="text-xs text-slate-400 mt-1">Enter để gửi · Shift + Enter để xuống dòng</p>
+      </div>
+    </div>
+  </main>
+</div>
+
+<!-- Tài khoản & Passkey -->
+<div id="accountDlg" class="hidden fixed inset-0 z-50 bg-black/40 p-4 grid place-items-center">
+  <div class="bg-white rounded-2xl shadow-xl w-full max-w-lg max-h-[90vh] overflow-auto scrollbar-thin">
+    <div class="flex items-center justify-between px-6 py-4 border-b">
+      <h3 class="text-lg font-semibold">🔐 Tài khoản & Passkey</h3>
+      <button id="accountClose" class="px-3 py-1 rounded-lg hover:bg-slate-100">Đóng ✕</button>
+    </div>
+    <div class="p-6 space-y-6">
+      <div id="forceMsg" class="hidden rounded-xl border border-amber-200 bg-amber-50 text-amber-900 px-4 py-3 text-sm">
+        Đây là lần đăng nhập đầu tiên hoặc mật khẩu vừa được đặt lại. Hãy <b>đổi mật khẩu</b> để tiếp tục sử dụng.
+      </div>
+
+      <section>
+        <h4 class="font-semibold mb-1">Passkey</h4>
+        <p class="text-sm text-slate-500 mb-3">Đăng nhập bằng vân tay, khuôn mặt hoặc mã PIN của máy thay cho mật khẩu. An toàn và nhanh hơn.</p>
+        <ul id="pkList" class="space-y-2 mb-3"></ul>
+        <div class="flex gap-2">
+          <label for="pkName" class="sr-only">Tên passkey</label>
+          <input id="pkName" class="flex-1 h-11 rounded-xl border border-slate-300 px-3 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                 placeholder="Đặt tên, ví dụ: Laptop công ty" />
+          <button id="pkAdd" class="h-11 px-4 rounded-xl bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50">+ Thêm passkey</button>
+        </div>
+        <p id="pkMsg" class="text-sm mt-2"></p>
+      </section>
+
+      <section class="border-t pt-6">
+        <h4 class="font-semibold mb-3">Đổi mật khẩu</h4>
+        <form id="pwForm" class="space-y-3" novalidate>
+          <div>
+            <label for="pwCur" class="block text-sm font-medium mb-1">Mật khẩu hiện tại</label>
+            <input id="pwCur" type="password" autocomplete="current-password" class="w-full h-11 rounded-xl border border-slate-300 px-3 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+          </div>
+          <div>
+            <label for="pwNew" class="block text-sm font-medium mb-1">Mật khẩu mới</label>
+            <input id="pwNew" type="password" autocomplete="new-password" class="w-full h-11 rounded-xl border border-slate-300 px-3 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+            <p class="text-xs text-slate-500 mt-1">Ít nhất 8 ký tự, có cả chữ và số.</p>
+          </div>
+          <div>
+            <label for="pwNew2" class="block text-sm font-medium mb-1">Nhập lại mật khẩu mới</label>
+            <input id="pwNew2" type="password" autocomplete="new-password" class="w-full h-11 rounded-xl border border-slate-300 px-3 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+          </div>
+          <p id="pwMsg" class="text-sm"></p>
+          <button class="h-11 px-5 rounded-xl bg-indigo-600 text-white hover:bg-indigo-700">Lưu mật khẩu mới</button>
+        </form>
+      </section>
+    </div>
+  </div>
+</div>
+
+<!-- Quản lý người dùng (Super Admin) -->
+<div id="usersDlg" class="hidden fixed inset-0 z-50 bg-black/40 p-4 grid place-items-center">
+  <div class="bg-white rounded-2xl shadow-xl w-full max-w-3xl max-h-[90vh] overflow-auto scrollbar-thin">
+    <div class="flex items-center justify-between px-6 py-4 border-b">
+      <h3 class="text-lg font-semibold">👥 Quản lý người dùng</h3>
+      <button id="usersClose" class="px-3 py-1 rounded-lg hover:bg-slate-100">Đóng ✕</button>
+    </div>
+    <div class="p-6 space-y-6">
+      <section>
+        <h4 class="font-semibold mb-3">Tạo người dùng mới</h4>
+        <form id="newUserForm" class="grid sm:grid-cols-2 gap-3" novalidate>
+          <div>
+            <label for="nuName" class="block text-sm font-medium mb-1">Tên đăng nhập</label>
+            <input id="nuName" autocomplete="off" class="w-full h-11 rounded-xl border border-slate-300 px-3 focus:outline-none focus:ring-2 focus:ring-indigo-500" placeholder="vd: nguyenvana" />
+          </div>
+          <div>
+            <label for="nuRole" class="block text-sm font-medium mb-1">Vai trò</label>
+            <select id="nuRole" class="w-full h-11 rounded-xl border border-slate-300 px-3 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500">
+              <option value="user">Người dùng: dùng đội agent</option>
+              <option value="superadmin">Super Admin: dùng + quản lý người dùng</option>
+            </select>
+          </div>
+          <div class="sm:col-span-2">
+            <label for="nuPw" class="block text-sm font-medium mb-1">Mật khẩu ban đầu</label>
+            <div class="flex gap-2">
+              <input id="nuPw" autocomplete="off" class="flex-1 h-11 rounded-xl border border-slate-300 px-3 font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500" placeholder="Ít nhất 8 ký tự, có chữ và số" />
+              <button type="button" id="nuGen" class="h-11 px-3 rounded-xl border border-slate-300 hover:bg-slate-100 text-sm">🎲 Tạo ngẫu nhiên</button>
+            </div>
+            <p class="text-xs text-slate-500 mt-1">Gửi mật khẩu này cho người dùng; họ sẽ phải đổi ở lần đăng nhập đầu.</p>
+          </div>
+          <p id="nuMsg" class="sm:col-span-2 text-sm"></p>
+          <div class="sm:col-span-2"><button class="h-11 px-5 rounded-xl bg-indigo-600 text-white hover:bg-indigo-700">+ Tạo người dùng</button></div>
+        </form>
+      </section>
+      <section class="border-t pt-6">
+        <h4 class="font-semibold mb-3">Danh sách</h4>
+        <div class="overflow-x-auto">
+          <table class="w-full text-sm">
+            <thead class="text-left text-slate-500 border-b">
+              <tr><th class="py-2 pr-3">Tên đăng nhập</th><th class="py-2 pr-3">Vai trò</th><th class="py-2 pr-3">Passkey</th><th class="py-2 pr-3">Đăng nhập gần nhất</th><th class="py-2"></th></tr>
+            </thead>
+            <tbody id="usersBody"></tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  </div>
+</div>
+
+<!-- Claude token (Super Admin) -->
+<div id="tokensDlg" class="hidden fixed inset-0 z-50 bg-black/40 p-4 grid place-items-center">
+  <div class="bg-white rounded-2xl shadow-xl w-full max-w-3xl max-h-[90vh] overflow-auto scrollbar-thin">
+    <div class="flex items-center justify-between px-6 py-4 border-b">
+      <h3 class="text-lg font-semibold">🔑 Claude token</h3>
+      <button id="tokensClose" class="px-3 py-1 rounded-lg hover:bg-slate-100">Đóng ✕</button>
+    </div>
+    <div class="p-6 space-y-6">
+      <p class="text-sm text-slate-600">
+        Bạn có thể thêm nhiều token, ví dụ token của nhiều tài khoản Claude. Khi token đang dùng bị hỏng (hết hạn, bị thu hồi, hết hạn mức),
+        app <b>tự chuyển sang token kế tiếp</b> và chạy lại bước đang làm. Lấy token bằng lệnh <code>claude setup-token</code>.
+        Token được mã hoá trước khi lưu và không bao giờ hiển thị đầy đủ.
+      </p>
+      <section>
+        <h4 class="font-semibold mb-3">Danh sách</h4>
+        <ul id="tokList" class="space-y-2"></ul>
+        <p id="tokMsg" class="text-sm mt-2"></p>
+      </section>
+      <section class="border-t pt-6">
+        <h4 class="font-semibold mb-3">Thêm token</h4>
+        <form id="tokForm" class="grid sm:grid-cols-3 gap-3" novalidate>
+          <div>
+            <label for="tokLabel" class="block text-sm font-medium mb-1">Tên gợi nhớ</label>
+            <input id="tokLabel" class="w-full h-11 rounded-xl border border-slate-300 px-3 focus:outline-none focus:ring-2 focus:ring-indigo-500" placeholder="vd: Tài khoản Max 2" />
+          </div>
+          <div class="sm:col-span-2">
+            <label for="tokValue" class="block text-sm font-medium mb-1">Token</label>
+            <input id="tokValue" type="password" autocomplete="off" class="w-full h-11 rounded-xl border border-slate-300 px-3 font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500" placeholder="sk-ant-oat01-..." />
+          </div>
+          <label class="sm:col-span-3 flex items-center gap-2 text-sm"><input id="tokActivate" type="checkbox" class="w-4 h-4" checked /> Dùng ngay token này nếu kiểm tra thành công</label>
+          <div class="sm:col-span-3"><button id="tokAdd" class="h-11 px-5 rounded-xl bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50">+ Thêm & kiểm tra</button></div>
+        </form>
+      </section>
+    </div>
+  </div>
+</div>
+
+<!-- Báo lỗi công cụ -->
+<div id="doctorDlg" class="hidden fixed inset-0 z-30 bg-black/40 p-4 grid place-items-center">
+  <div class="bg-white rounded-2xl shadow-xl w-full max-w-lg p-5">
+    <h3 class="text-lg font-semibold mb-1">🛠 Báo lỗi công cụ</h3>
+    <p class="text-sm text-slate-600 mb-3">
+      Mô tả điều bạn thấy chưa đúng, ví dụ: "agent bị chặn lệnh", "bấm Gửi không chạy", "không thấy file".
+      Tool Doctor sẽ đọc log, tìm nguyên nhân và tự sửa công cụ (có sao lưu trước khi sửa).
+    </p>
+    <label for="doctorText" class="sr-only">Mô tả lỗi</label>
+    <textarea id="doctorText" rows="4" class="w-full rounded-xl border border-slate-300 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-violet-500"
+      placeholder="Ví dụ: Leader báo lỗi 'This command requires approval' khi kiểm tra PHP"></textarea>
+    <div class="flex justify-end gap-2 mt-3">
+      <button id="doctorCancel" class="px-4 py-2 rounded-lg border border-slate-300 hover:bg-slate-100">Huỷ</button>
+      <button id="doctorGo" class="px-4 py-2 rounded-lg bg-violet-600 text-white hover:bg-violet-700">Gửi cho Tool Doctor</button>
+    </div>
+  </div>
+</div>
+
+<!-- File viewer -->
+<div id="viewer" class="hidden fixed inset-0 z-30 bg-black/40 p-4 grid place-items-center">
+  <div class="bg-white rounded-2xl shadow-xl w-full max-w-6xl max-h-[90vh] flex flex-col">
+    <div class="flex items-center justify-between px-5 py-3 border-b">
+      <div id="viewerTitle" class="font-medium truncate"></div>
+      <button id="viewerClose" class="px-3 py-1 rounded-lg hover:bg-slate-100">Đóng ✕</button>
+    </div>
+    <div id="viewerBody" class="overflow-auto scrollbar-thin p-5"></div>
+  </div>
+</div>
+
+<script src="/passkey.js?v=1795776669"></script>
+<script>
+const AGENTS = {
+  ba:             { label: 'BA',       desc: 'Phân tích yêu cầu, tiêu chí test',  color: 'amber'   },
+  leader:         { label: 'Leader',   desc: 'Thiết kế hệ thống & DB, chia việc, tìm root cause bug', color: 'indigo' },
+  backend:        { label: 'Backend',  desc: 'Xây API, database, unit test, sửa bug',  color: 'emerald' },
+  frontend:       { label: 'Frontend', desc: 'Xây giao diện, ghép API, sửa bug',       color: 'sky'     },
+  tester:         { label: 'Tester',   desc: 'Viết test case, kiểm thử, báo bug',  color: 'rose'    },
+  doctor:         { label: 'Tool Doctor', desc: 'Tự điều tra & sửa lỗi của công cụ', color: 'violet' },
+  assistant:      { label: 'Trợ lý', desc: 'Hỏi nhanh / sửa nhỏ', color: 'slate' },
+};
+const BADGE = {
+  amber: 'bg-amber-100 text-amber-800', indigo: 'bg-indigo-100 text-indigo-800',
+  emerald: 'bg-emerald-100 text-emerald-800', sky: 'bg-sky-100 text-sky-800',
+  rose: 'bg-rose-100 text-rose-800', slate: 'bg-slate-100 text-slate-700', violet: 'bg-violet-100 text-violet-800',
+};
+const EXAMPLES = [
+  ['Quản lý sản phẩm', 'Làm trang quản lý sản phẩm: xem danh sách, thêm, sửa, xoá, tìm kiếm theo tên.'],
+  ['Đăng ký / đăng nhập', 'Làm chức năng đăng ký và đăng nhập bằng email + mật khẩu, có thông báo lỗi rõ ràng.'],
+  ['Danh sách công việc', 'Làm ứng dụng ghi chú công việc (todo): thêm, đánh dấu hoàn thành, lọc theo trạng thái.'],
+  ['Form liên hệ', 'Làm form liên hệ gồm họ tên, email, nội dung; lưu vào database và hiển thị danh sách cho admin.'],
+];
+const MODE_HINT = {
+  feature: 'Mỗi thành viên làm trong session riêng, bàn giao bằng tài liệu: BA → Leader thiết kế → Backend ‖ Frontend → Tester → vòng sửa lỗi (Leader tìm nguyên nhân, giao dev, Tester kiểm lại). Có thể mất vài chục phút.',
+  chat: 'Hỏi hoặc nhờ sửa nhỏ với Trợ lý, không chạy cả quy trình. Trợ lý nhớ nội dung cuộc trò chuyện này.',
+};
+
+const $ = id => document.getElementById(id);
+const st = {
+  mode: localStorage.getItem('mode') || 'feature',
+  sessionId: localStorage.getItem('sessionId') || '',
+  busy: false, workspace: '', steps: {}, stageTitle: {}, round: 0, maxRounds: 3,
+  pipelineActive: false, lastSlug: localStorage.getItem('lastSlug') || null,
+  lastBlock: null, runKind: 'run', info: {},
+  pendingDoctor: null, pendingRestart: false, pendingReload: false, lastToolError: null,
+};
+
+// ---------- utils ----------
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+function md(text) {
+  if (window.marked && window.DOMPurify) return DOMPurify.sanitize(marked.parse(text));
+  return '<pre class="whitespace-pre-wrap">' + esc(text) + '</pre>';
+}
+function shortPath(p) {
+  if (!p) return '';
+  let s = String(p).replace(/\\/g, '/');
+  const ws = st.workspace.replace(/\\/g, '/');
+  if (ws && s.startsWith(ws)) s = s.slice(ws.length + 1);
+  const parts = s.split('/');
+  return parts.length > 3 ? '…/' + parts.slice(-3).join('/') : s;
+}
+// ---------- sơ đồ mermaid ----------
+let mermaidReady = false;
+function renderMermaid(root) {
+  if (!root) return;
+  const blocks = root.querySelectorAll('pre > code.language-mermaid');
+  if (!blocks.length) return;
+  if (!window.mermaid) { setTimeout(() => renderMermaid(root), 300); return; }
+  if (!mermaidReady) { window.mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', theme: 'default' }); mermaidReady = true; }
+  const nodes = [];
+  blocks.forEach(code => {
+    const div = document.createElement('div');
+    div.className = 'mermaid not-prose my-3 overflow-x-auto bg-white border border-slate-200 rounded-xl p-3 text-center';
+    div.textContent = code.textContent;
+    div.setAttribute('data-src', code.textContent);
+    code.parentElement.replaceWith(div);
+    nodes.push(div);
+  });
+  window.mermaid.run({ nodes, suppressErrors: true }).catch(() => {}).finally(() => {
+    nodes.forEach(n => {
+      if (!n.querySelector('svg') || /Syntax error/i.test(n.textContent)) {
+        n.classList.add('text-left');
+        n.innerHTML = '<div class="text-xs text-rose-700 mb-1">⚠️ Sơ đồ này sai cú pháp Mermaid, nên hiển thị dạng chữ:</div>' +
+          '<pre class="text-xs whitespace-pre-wrap">' + esc(n.getAttribute('data-src') || n.textContent) + '</pre>';
+      }
+    });
+  });
+}
+function scrollDown() { const s = $('scroll'); s.scrollTop = s.scrollHeight; }
+// Cuộn xuống tin mới nhất sau khi trang đã vẽ xong (nhiều lần để chắc chắn khi nội dung dài/markdown đã render)
+function scrollToLatest() {
+  scrollDown();
+  requestAnimationFrame(scrollDown);
+  setTimeout(scrollDown, 150);
+  setTimeout(scrollDown, 600);
+}
+function save() {
+  localStorage.setItem('chatHtml', $('messages').innerHTML);
+  localStorage.setItem('steps', JSON.stringify(st.steps));
+  localStorage.setItem('sessionId', st.sessionId);
+  localStorage.setItem('stageTitle', JSON.stringify(st.stageTitle));
+  localStorage.setItem('round', String(st.round || 0));
+  if (st.lastSlug) localStorage.setItem('lastSlug', st.lastSlug); else localStorage.removeItem('lastSlug');
+}
+function agentOf(key) { return AGENTS[key] ? key : 'leader'; }
+
+// ---------- pipeline ----------
+function renderPipeline() {
+  $('roundInfo').textContent = st.round ? `🐞 Vòng sửa lỗi ${st.round}/${st.maxRounds}` : '';
+  $('pipeline').innerHTML = ['ba', 'leader', 'backend', 'frontend', 'tester', 'doctor'].map(k => {
+    const a = AGENTS[k], s = st.steps[k] || 'wait';
+    const icon = s === 'done' ? '<span class="text-emerald-600">✔</span>'
+               : s === 'run'  ? '<span class="pulse-dot text-indigo-600">●</span>'
+               : s === 'error'? '<span class="text-rose-600">!</span>'
+               : '<span class="text-slate-300">○</span>';
+    const txt = s === 'done' ? 'Xong' : s === 'run' ? 'Đang làm…' : s === 'error' ? 'Có lỗi' : 'Chờ';
+    return `<li class="flex items-start gap-3 p-2 rounded-lg ${s === 'run' ? 'bg-indigo-50' : ''} ${k === 'doctor' ? 'mt-3 border-t border-dashed border-slate-200 pt-3' : ''}">
+      <div class="w-5 text-center pt-0.5">${icon}</div>
+      <div class="flex-1 min-w-0">
+        <div class="flex items-center gap-2"><span class="text-xs font-semibold px-2 py-0.5 rounded ${BADGE[a.color]}">${a.label}</span>
+          <span class="text-xs text-slate-500">${txt}</span></div>
+        ${st.stageTitle[k] && k !== 'doctor'
+          ? `<div class="text-xs text-slate-700 mt-0.5">${esc(st.stageTitle[k])}</div>`
+          : `<div class="text-xs text-slate-500 mt-0.5">${a.desc}</div>`}
+      </div></li>`;
+  }).join('');
+}
+function setStep(k, s) { if (!AGENTS[k]) return; st.steps[k] = s; renderPipeline(); }
+
+// ---------- messages ----------
+function hideEmpty() { $('empty').classList.add('hidden'); }
+function addUser(text) {
+  hideEmpty(); st.lastBlock = null;
+  $('messages').insertAdjacentHTML('beforeend',
+    `<div class="flex justify-end"><div class="max-w-[85%] bg-indigo-600 text-white rounded-2xl rounded-br-sm px-4 py-3 whitespace-pre-wrap">${esc(text)}</div></div>`);
+  scrollDown();
+}
+function addText(agentKey, text) {
+  if (!text.trim()) return;
+  st.lastBlock = null;
+  const a = AGENTS[agentKey] || { label: agentKey, color: 'slate' };
+  $('messages').insertAdjacentHTML('beforeend',
+    `<div class="bg-white border border-slate-200 rounded-2xl rounded-bl-sm px-4 py-3 shadow-sm">
+       <div class="mb-1"><span class="text-xs font-semibold px-2 py-0.5 rounded ${BADGE[a.color]}">${esc(a.label)}</span></div>
+       <div class="prose prose-sm max-w-none">${md(text)}</div></div>`);
+  renderMermaid($('messages').lastElementChild);
+  scrollDown();
+}
+function addActivity(agentKey, text, tone = 'normal') {
+  hideEmpty();
+  const a = AGENTS[agentKey] || { label: agentKey, color: 'slate' };
+  if (!st.lastBlock || !st.lastBlock.isConnected) {
+    const d = document.createElement('details');
+    d.className = 'group bg-slate-100/70 rounded-xl px-4 py-2 text-sm';
+    d.innerHTML = `<summary class="flex items-center gap-2 text-slate-600">
+        <span class="group-open:rotate-90 transition-transform">▸</span>
+        <span class="font-medium">Hoạt động</span><span class="count text-xs text-slate-400"></span>
+        <span class="last truncate text-slate-500 flex-1"></span></summary>
+      <ul class="mt-2 space-y-1"></ul>`;
+    $('messages').appendChild(d);
+    st.lastBlock = d;
+  }
+  const ul = st.lastBlock.querySelector('ul');
+  const color = tone === 'error' ? 'text-rose-700' : tone === 'good' ? 'text-emerald-700' : 'text-slate-600';
+  ul.insertAdjacentHTML('beforeend',
+    `<li class="flex gap-2 ${color}"><span class="shrink-0 text-xs font-semibold px-1.5 py-0.5 rounded h-fit ${BADGE[a.color]}">${esc(a.label)}</span><span class="break-all">${esc(text)}</span></li>`);
+  st.lastBlock.querySelector('.count').textContent = `(${ul.children.length})`;
+  st.lastBlock.querySelector('.last').textContent = '— ' + text;
+  scrollDown();
+}
+const DIAGRAM_FILES = /diagram|design/;
+function addDocs(agentKey, dir, files) {
+  if (!files || !files.length) return;
+  st.lastBlock = null;
+  const a = AGENTS[agentKey] || { label: agentKey, color: 'slate' };
+  const chips = files.map(f => `<button class="file inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border ${DIAGRAM_FILES.test(f) ? 'border-violet-300 bg-violet-50 text-violet-800' : 'border-slate-300 bg-white'} hover:shadow-sm" data-p="${esc(dir + '/' + f)}">${DIAGRAM_FILES.test(f) ? '📊' : '📄'} ${esc(f)}</button>`).join(' ');
+  $('messages').insertAdjacentHTML('beforeend',
+    `<div class="flex flex-wrap items-center gap-2 text-sm px-1"><span class="text-xs font-semibold px-2 py-0.5 rounded ${BADGE[a.color]}">${esc(a.label)}</span><span class="text-slate-500">bàn giao:</span>${chips}</div>`);
+  scrollDown();
+}
+function addNotice(html, tone) {
+  st.lastBlock = null;
+  const cls = tone === 'error' ? 'bg-rose-50 border-rose-200 text-rose-800' : 'bg-emerald-50 border-emerald-200 text-emerald-800';
+  $('messages').insertAdjacentHTML('beforeend', `<div class="border rounded-xl px-4 py-3 text-sm ${cls}">${html}</div>`);
+  scrollDown();
+}
+
+function describeTool(name, input = {}) {
+  switch (name) {
+    case 'Read': return `Đọc file ${shortPath(input.file_path)}`;
+    case 'Write': return `Tạo file ${shortPath(input.file_path)}`;
+    case 'Edit': case 'MultiEdit': return `Sửa file ${shortPath(input.file_path)}`;
+    case 'Bash': return `Chạy lệnh: ${input.description || input.command || ''}`;
+    case 'Glob': return `Tìm file: ${input.pattern || ''}`;
+    case 'Grep': return `Tìm trong code: ${input.pattern || ''}`;
+    case 'WebSearch': return `Tra cứu web: ${input.query || ''}`;
+    case 'WebFetch': return `Đọc trang web: ${input.url || ''}`;
+    case 'TodoWrite': return 'Cập nhật danh sách việc cần làm';
+    default: return `Dùng công cụ ${name}`;
+  }
+}
+
+// ---------- stream events ----------
+function resumeBtn(slug) {
+  return slug ? `<button class="btn-resume mt-2 px-3 py-1.5 rounded-lg bg-indigo-600 text-white hover:bg-indigo-700" data-slug="${esc(slug)}">▶ Tiếp tục quy trình</button>` : '';
+}
+const STAGE_NAME = { ba: 'BA phân tích', design: 'Leader thiết kế', build: 'Backend & Frontend xây dựng', integrate: 'Ghép UI + API', test: 'Tester kiểm thử', fixloop: 'Vòng sửa lỗi', summary: 'Tổng kết' };
+
+function handle(ev) {
+  const top = st.runKind === 'doctor' ? 'doctor' : (st.pipelineActive ? 'leader' : 'assistant');
+  const who = AGENTS[ev.agent] ? ev.agent : top;
+  switch (ev.type) {
+    case 'pipeline':
+      st.pipelineActive = true; st.lastSlug = ev.slug; st.round = ev.round || 0;
+      if (!ev.resumed) { st.steps = {}; st.stageTitle = {}; }
+      renderPipeline();
+      addNotice(`${ev.resumed ? '▶ Tiếp tục' : '🚀 Bắt đầu'} quy trình. Mỗi thành viên làm trong <b>session riêng</b> và bàn giao bằng tài liệu ở <code>${esc(ev.dir)}/</code>`, 'ok');
+      break;
+    case 'stage': {
+      const label = ev.title + (ev.round ? ` (vòng ${ev.round})` : '');
+      st.stageTitle[ev.agent] = label;
+      setStep(ev.agent, ev.status === 'skip' ? 'done' : ev.status);
+      if (ev.status === 'run') addActivity(ev.agent, '▶ ' + label);
+      else if (ev.status === 'done') { addActivity(ev.agent, '✔ Xong: ' + label, 'good'); addDocs(ev.agent, ev.dir, ev.files); }
+      else if (ev.status === 'skip') addActivity(ev.agent, '↷ Đã làm xong trước đó: ' + label);
+      else addActivity(ev.agent, '✖ Chưa xong: ' + label + (ev.missing?.length ? ` (thiếu ${ev.missing.join(', ')})` : ''), 'error');
+      break;
+    }
+    case 'round':
+      st.round = ev.round; st.maxRounds = ev.max; renderPipeline();
+      addNotice(`🐞 <b>Vòng sửa lỗi ${ev.round}/${ev.max}</b>: còn ${ev.bugs.length} bug, chuyển Leader phân tích nguyên nhân gốc.
+        <ul class="list-disc pl-5 mt-1">${ev.bugs.map(b => `<li>${esc(b)}</li>`).join('')}</ul>`, 'error');
+      break;
+    case 'assign': {
+      const parts = [];
+      if (ev.backend.length) parts.push(`Backend: ${ev.backend.join(', ')}`);
+      if (ev.frontend.length) parts.push(`Frontend: ${ev.frontend.join(', ')}`);
+      addActivity('leader', '📌 Giao sửa lỗi → ' + parts.join(' · '));
+      break;
+    }
+    case 'note':
+      addActivity(who, ev.text, ev.tone);
+      break;
+    case 'pipeline_end':
+      st.pipelineActive = false;
+      if (ev.status === 'done') {
+        const b = ev.bugs || {};
+        st.lastSlug = null;
+        addNotice(`✅ <b>Hoàn thành tính năng.</b> Bug: ${b.total || 0} (đã xác nhận sửa ${b.verified || 0}, còn mở ${b.open || 0}).
+          Xem <button class="file underline font-medium" data-p="${esc(ev.dir)}/summary.md">summary.md</button> để biết cách chạy thử.`);
+      } else if (ev.status === 'stopped') {
+        addNotice(`⏹ Quy trình đã dừng. Bạn có thể tiếp tục từ bước đang dở.<br>${resumeBtn(ev.slug)}`, 'error');
+      } else {
+        addNotice(`⚠️ Quy trình dừng: ${esc(ev.error || 'lỗi')}<br>${resumeBtn(ev.slug)}`, 'error');
+      }
+      break;
+    case 'chat_session':
+      st.sessionId = ev.sessionId;
+      break;
+    case 'token_switch':
+      addNotice(ev.to
+        ? `🔑 Token <b>${esc(ev.from)}</b> bị lỗi (${esc(ev.reason)}). Đã tự chuyển sang token <b>${esc(ev.to)}</b> và chạy lại bước của ${esc(AGENTS[ev.agent]?.label || ev.agent)}.`
+        : `🔑 Token <b>${esc(ev.from)}</b> bị lỗi (${esc(ev.reason)}).`, 'error');
+      break;
+    case 'token_exhausted':
+      addNotice(`⛔ <b>Không còn Claude token nào dùng được.</b> ${st.me?.role === 'superadmin'
+        ? 'Hãy thêm token mới hoặc kiểm tra lại token cũ, rồi bấm ▶ Tiếp tục.<br><button class="btn-open-tokens mt-2 px-3 py-1.5 rounded-lg bg-indigo-600 text-white hover:bg-indigo-700">🔑 Mở quản lý token</button>'
+        : 'Hãy báo Super Admin thêm token mới.'}`, 'error');
+      break;
+    case 'tool_error': {
+      st.lastToolError = ev;
+      const list = ev.errors.map(e => `<li>${esc(e)}</li>`).join('');
+      const willAuto = ev.autoFix;
+      addNotice(`<div class="font-medium mb-1">🩺 Phát hiện lỗi của công cụ</div>
+        <ul class="list-disc pl-5 mb-2 break-all">${list}</ul>
+        ${willAuto ? '<div>Tool Doctor sẽ tự điều tra và sửa ngay sau đây…</div>'
+                   : '<button class="btn-doctor px-3 py-1.5 rounded-lg bg-violet-600 text-white hover:bg-violet-700">🛠 Cho Tool Doctor sửa</button>'}`, 'error');
+      if (willAuto) st.pendingDoctor = { errors: ev.errors, log: ev.log, auto: true };
+      break;
+    }
+    case 'doctor_changes':
+      addActivity('doctor', 'Đã sửa: ' + ev.files.join(', ') + ` (sao lưu tại ${ev.backup})`, 'good');
+      break;
+    case 'doctor_rollback':
+      addNotice(`↩️ Bản sửa <b>${esc(ev.file)}</b> bị lỗi cú pháp nên đã tự hoàn tác về bản sao lưu.<br><code class="text-xs">${esc(ev.reason)}</code>`, 'error');
+      break;
+    case 'restart':
+      if (ev.supported) st.pendingRestart = true;
+      else addNotice('Tool Doctor đã sửa máy chủ. Hãy tắt cửa sổ đen và chạy lại <b>start.cmd</b> để áp dụng.', 'error');
+      break;
+    case 'reload':
+      st.pendingReload = true;
+      break;
+    case 'assistant':
+      for (const c of ev.message?.content || []) {
+        if (c.type === 'text') addText(who, c.text);
+        else if (c.type === 'tool_use') addActivity(who, describeTool(c.name, c.input));
+      }
+      break;
+    case 'user':
+      for (const c of ev.message?.content || []) {
+        if (c.type === 'tool_result' && c.is_error) {
+          const msg = Array.isArray(c.content) ? c.content.map(x => x.text || '').join(' ') : String(c.content || '');
+          addActivity(who, 'Lỗi: ' + msg.slice(0, 300), 'error');
+        }
+      }
+      break;
+    case 'result': {
+      const mins = ev.duration_ms ? Math.max(1, Math.round(ev.duration_ms / 60000)) : null;
+      const bad = ev.is_error || (ev.subtype && ev.subtype !== 'success');
+      if (st.runKind === 'doctor') {
+        setStep('doctor', bad ? 'error' : 'done');
+        addNotice(bad ? '⚠️ Tool Doctor chưa sửa được. Xem báo cáo phía trên.'
+                      : `🩺 Tool Doctor đã xong.${st.lastSlug ? '<br>' + resumeBtn(st.lastSlug) : ''}`, bad ? 'error' : 'ok');
+      } else if (st.pipelineActive) {
+        if (mins) addActivity(who, `⏱ ${AGENTS[who]?.label || who} làm việc khoảng ${mins} phút`);
+      } else if (bad) {
+        addNotice(`⚠️ Trợ lý dừng giữa chừng (${esc(ev.subtype || 'lỗi')}).`, 'error');
+      } else {
+        addNotice(`✅ Xong${mins ? ` sau khoảng ${mins} phút` : ''}.`);
+      }
+      break;
+    }
+    case 'stderr':
+      if (ev.text && ev.text.trim()) addActivity(who, ev.text.trim().slice(0, 400), 'error');
+      break;
+  }
+}
+
+// ---------- run ----------
+async function stream(url, payload) {
+  const res = await fetch(url, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+  });
+  if (res.status === 401) { location.href = '/login'; return; }
+  if (res.status === 403 && st.me?.mustChangePassword) { openAccount(true); }
+  if (!res.ok) {
+    const e = await res.json().catch(() => ({}));
+    addNotice('⚠️ ' + esc(e.error || 'Không gửi được yêu cầu.'), 'error');
+    return;
+  }
+  const reader = res.body.getReader(); const dec = new TextDecoder(); let buf = '';
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    let i;
+    while ((i = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, i); buf = buf.slice(i + 1);
+      if (line.trim()) { try { handle(JSON.parse(line)); } catch (e) { console.error(e); } }
+    }
+  }
+}
+
+async function runJob(kind, url, payload) {
+  st.runKind = kind;
+  setBusy(true);
+  try {
+    await stream(url, payload);
+  } catch (e) {
+    if (!st.pendingRestart) addNotice('⚠️ Mất kết nối tới máy chủ: ' + esc(e.message), 'error');
+  } finally {
+    for (const k in st.steps) if (st.steps[k] === 'run') st.steps[k] = 'wait';
+    renderPipeline();
+    setBusy(false); save(); loadTree();
+  }
+  await afterJob();
+}
+
+async function afterJob() {
+  if (st.pendingRestart) {
+    st.pendingRestart = false;
+    addNotice('🔄 Đang khởi động lại công cụ để áp dụng bản sửa…');
+    save();
+    await new Promise(r => setTimeout(r, 1500));
+    for (let i = 0; i < 40; i++) {
+      try { const r = await fetch('/api/info', { cache: 'no-store' }); if (r.ok) return location.reload(); } catch {}
+      await new Promise(r => setTimeout(r, 1000));
+    }
+    addNotice('⚠️ Công cụ chưa khởi động lại được. Hãy chạy lại start.cmd.', 'error');
+    return;
+  }
+  if (st.pendingReload) { st.pendingReload = false; save(); return location.reload(); }
+  if (st.pendingDoctor) { const p = st.pendingDoctor; st.pendingDoctor = null; await runDoctor(p); }
+}
+
+async function send(text) {
+  text = text.trim();
+  if (!text || st.busy) return;
+  addUser(text);
+  $('input').value = '';
+  if (st.mode === 'feature') { st.steps = {}; st.stageTitle = {}; st.round = 0; renderPipeline(); }
+  await runJob('run', '/api/run', { message: text, mode: st.mode, sessionId: st.sessionId });
+}
+
+async function runDoctor(payload) {
+  if (st.busy) return;
+  st.lastBlock = null;
+  setStep('doctor', 'run');
+  addText('doctor', payload.manual
+    ? 'Đã nhận báo lỗi. Mình sẽ đọc log, tìm nguyên nhân và sửa công cụ.'
+    : 'Mình sẽ điều tra lỗi vừa xảy ra và tự sửa công cụ. Có sao lưu trước khi sửa.');
+  await runJob('doctor', '/api/doctor', payload);
+}
+
+function setBusy(b) {
+  st.busy = b;
+  $('btnSend').classList.toggle('hidden', b);
+  $('btnStop').classList.toggle('hidden', !b);
+  $('btnDoctor').disabled = b;
+  $('input').disabled = b;
+  const doc = st.runKind === 'doctor';
+  $('status').textContent = b ? (doc ? '● Tool Doctor đang sửa lỗi…' : '● Đội đang làm việc…') : '● Sẵn sàng';
+  $('status').className = 'text-sm px-3 py-1 rounded-full ' +
+    (b ? (doc ? 'bg-violet-100 text-violet-700' : 'bg-indigo-100 text-indigo-700') : 'bg-emerald-100 text-emerald-700');
+}
+
+// ---------- files ----------
+async function loadTree() {
+  try {
+    const { files } = await (await fetch('/api/files')).json();
+    $('tree').innerHTML = files.length ? files.map(f => {
+      const pad = `style="padding-left:${f.depth * 14 + 4}px"`;
+      return f.type === 'dir'
+        ? `<div class="py-0.5 text-slate-500" ${pad}>📁 ${esc(f.path.split('/').pop())}</div>`
+        : `<button class="file block w-full text-left py-0.5 rounded hover:bg-slate-100 truncate" ${pad} data-p="${esc(f.path)}">📄 ${esc(f.path.split('/').pop())}</button>`;
+    }).join('') : '<p class="text-slate-400">Chưa có file nào.</p>';
+  } catch { $('tree').innerHTML = '<p class="text-rose-600">Không tải được danh sách file.</p>'; }
+}
+async function openFile(p) {
+  $('viewerTitle').textContent = p;
+  $('viewerBody').innerHTML = 'Đang tải…';
+  $('viewer').classList.remove('hidden');
+  const { content, error } = await (await fetch('/api/file?p=' + encodeURIComponent(p))).json();
+  const text = content ?? error ?? '';
+  $('viewerBody').innerHTML = p.endsWith('.md')
+    ? `<div class="prose max-w-none">${md(text)}</div>`
+    : `<pre class="text-sm whitespace-pre-wrap bg-slate-900 text-slate-100 rounded-xl p-4">${esc(text)}</pre>`;
+  renderMermaid($('viewerBody'));
+}
+
+// ---------- mode ----------
+function setMode(m) {
+  st.mode = m; localStorage.setItem('mode', m);
+  document.querySelectorAll('.mode-btn').forEach(b => {
+    const on = b.dataset.mode === m;
+    b.className = 'mode-btn text-sm px-3 py-1.5 rounded-full border ' +
+      (on ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100');
+    b.setAttribute('aria-checked', on);
+  });
+  $('modeHint').textContent = MODE_HINT[m];
+}
+
+// ---------- tài khoản ----------
+const api = Passkey.post;
+const fmtDate = s => s ? new Date(s).toLocaleString('vi-VN') : '—';
+const ROLE = { superadmin: 'Super Admin', user: 'Người dùng' };
+function msg(el, text, ok) { $(el).textContent = text; $(el).className = 'text-sm ' + (ok ? 'text-emerald-700' : 'text-rose-700'); }
+
+async function loadMe() {
+  const r = await fetch('/api/me', { cache: 'no-store' });
+  if (r.status === 401) { location.href = '/login'; return null; }
+  st.me = await r.json();
+  $('meName').textContent = st.me.username;
+  $('meName2').textContent = st.me.username;
+  $('meRole').textContent = ROLE[st.me.role] || st.me.role;
+  $('btnUsers').classList.toggle('hidden', st.me.role !== 'superadmin');
+  $('btnTokens').classList.toggle('hidden', st.me.role !== 'superadmin');
+  renderPasskeys();
+  if (st.me.mustChangePassword) openAccount(true);
+  return st.me;
+}
+function renderPasskeys() {
+  const list = st.me?.passkeys || [];
+  $('pkList').innerHTML = list.length ? list.map(k => `
+    <li class="flex items-center gap-3 rounded-xl border border-slate-200 px-3 py-2">
+      <span class="text-xl" aria-hidden="true">🔑</span>
+      <div class="flex-1 min-w-0"><div class="font-medium truncate">${esc(k.name)}</div>
+        <div class="text-xs text-slate-500">Tạo: ${fmtDate(k.createdAt)} · Dùng gần nhất: ${fmtDate(k.lastUsedAt)}</div></div>
+      <button class="pk-del text-sm text-rose-600 hover:underline" data-id="${esc(k.id)}" data-name="${esc(k.name)}">Xoá</button>
+    </li>`).join('') : '<li class="text-sm text-slate-500">Chưa có passkey nào.</li>';
+  if (!Passkey.supported()) { $('pkAdd').disabled = true; msg('pkMsg', 'Trình duyệt này chưa hỗ trợ passkey.'); }
+}
+function openAccount(force) {
+  $('userMenu').classList.add('hidden');
+  $('forceMsg').classList.toggle('hidden', !force);
+  $('accountClose').classList.toggle('hidden', !!force);
+  $('accountDlg').dataset.force = force ? '1' : '';
+  $('pwMsg').textContent = ''; $('pkMsg').textContent = '';
+  $('accountDlg').classList.remove('hidden');
+}
+$('btnUserMenu').onclick = e => { e.stopPropagation(); $('userMenu').classList.toggle('hidden'); };
+document.addEventListener('click', e => { if (!e.target.closest('#userMenu')) $('userMenu').classList.add('hidden'); });
+$('btnAccount').onclick = () => openAccount(false);
+$('accountClose').onclick = () => $('accountDlg').classList.add('hidden');
+$('btnLogout').onclick = async () => {
+  await api('/api/auth/logout').catch(() => {});
+  ['chatHtml', 'steps', 'sessionId'].forEach(k => localStorage.removeItem(k));
+  location.href = '/login';
+};
+
+$('pwForm').onsubmit = async e => {
+  e.preventDefault();
+  const cur = $('pwCur').value, nw = $('pwNew').value, nw2 = $('pwNew2').value;
+  if (!cur || !nw) return msg('pwMsg', 'Hãy nhập đủ mật khẩu hiện tại và mật khẩu mới.');
+  if (nw !== nw2) return msg('pwMsg', 'Hai lần nhập mật khẩu mới chưa giống nhau.');
+  try {
+    await api('/api/me/password', { current: cur, next: nw });
+    $('pwForm').reset();
+    msg('pwMsg', '✔ Đã đổi mật khẩu.', true);
+    const wasForced = $('accountDlg').dataset.force;
+    await loadMe();
+    if (wasForced) { $('forceMsg').classList.add('hidden'); $('accountClose').classList.remove('hidden'); $('accountDlg').dataset.force = ''; }
+  } catch (err) { msg('pwMsg', err.message); }
+};
+$('pkAdd').onclick = async () => {
+  $('pkAdd').disabled = true; msg('pkMsg', 'Làm theo hướng dẫn trên màn hình của trình duyệt…', true);
+  try {
+    const r = await Passkey.register($('pkName').value.trim());
+    st.me = r.user; renderPasskeys(); $('pkName').value = '';
+    msg('pkMsg', '✔ Đã thêm passkey. Lần sau bạn có thể bấm "Đăng nhập bằng Passkey".', true);
+  } catch (err) { msg('pkMsg', Passkey.friendly(err)); }
+  finally { $('pkAdd').disabled = !Passkey.supported(); }
+};
+document.addEventListener('click', async e => {
+  const b = e.target.closest('.pk-del'); if (!b) return;
+  if (!confirm(`Xoá passkey "${b.dataset.name}"? Bạn sẽ không đăng nhập bằng passkey này được nữa.`)) return;
+  try { const r = await api('/api/me/passkeys/delete', { id: b.dataset.id }); st.me = r.user; renderPasskeys(); }
+  catch (err) { msg('pkMsg', err.message); }
+});
+
+// ---------- quản lý người dùng ----------
+function genPw() {
+  const a = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz';
+  const arr = crypto.getRandomValues(new Uint32Array(10));
+  return Array.from(arr, n => a[n % a.length]).join('') + (10 + (arr[0] % 90));
+}
+async function loadUsers() {
+  const r = await fetch('/api/users', { cache: 'no-store' });
+  const data = await r.json();
+  if (!r.ok) return msg('nuMsg', data.error || 'Không tải được danh sách');
+  $('usersBody').innerHTML = data.users.map(u => `
+    <tr class="border-b last:border-0">
+      <td class="py-2 pr-3 font-medium">${esc(u.username)} ${u.id === st.me.id ? '<span class="text-xs text-slate-400">(bạn)</span>' : ''}
+        ${u.mustChangePassword ? '<div class="text-xs text-amber-700">Chưa đổi mật khẩu lần đầu</div>' : ''}</td>
+      <td class="py-2 pr-3"><span class="text-xs px-2 py-0.5 rounded ${u.role === 'superadmin' ? 'bg-violet-100 text-violet-800' : 'bg-slate-100 text-slate-700'}">${ROLE[u.role]}</span></td>
+      <td class="py-2 pr-3">${u.passkeys.length}</td>
+      <td class="py-2 pr-3 text-slate-500">${fmtDate(u.lastLoginAt)}</td>
+      <td class="py-2 text-right whitespace-nowrap">
+        <button class="u-reset text-indigo-600 hover:underline mr-3" data-id="${u.id}" data-name="${esc(u.username)}">Đặt lại mật khẩu</button>
+        ${u.id === st.me.id ? '' : `<button class="u-del text-rose-600 hover:underline" data-id="${u.id}" data-name="${esc(u.username)}">Xoá</button>`}
+      </td>
+    </tr>`).join('');
+}
+$('btnUsers').onclick = () => { $('userMenu').classList.add('hidden'); $('nuMsg').textContent = ''; $('usersDlg').classList.remove('hidden'); loadUsers(); };
+$('usersClose').onclick = () => $('usersDlg').classList.add('hidden');
+$('nuGen').onclick = () => { $('nuPw').value = genPw(); };
+$('newUserForm').onsubmit = async e => {
+  e.preventDefault();
+  const username = $('nuName').value.trim(), password = $('nuPw').value, role = $('nuRole').value;
+  if (!username || !password) return msg('nuMsg', 'Hãy nhập tên đăng nhập và mật khẩu ban đầu.');
+  try {
+    await api('/api/users', { username, password, role });
+    msg('nuMsg', `✔ Đã tạo "${username}". Mật khẩu ban đầu: ${password}  (hãy gửi cho người dùng)`, true);
+    $('nuName').value = ''; $('nuPw').value = '';
+    loadUsers();
+  } catch (err) { msg('nuMsg', err.message); }
+};
+document.addEventListener('click', async e => {
+  const r = e.target.closest('.u-reset');
+  if (r) {
+    const pw = genPw();
+    if (!confirm(`Đặt lại mật khẩu cho "${r.dataset.name}"?\nMật khẩu mới sẽ là: ${pw}\nNgười dùng sẽ bị đăng xuất và phải đổi mật khẩu khi đăng nhập lại.`)) return;
+    try { await api('/api/users/reset', { id: r.dataset.id, password: pw }); msg('nuMsg', `✔ Mật khẩu mới của "${r.dataset.name}": ${pw}`, true); loadUsers(); }
+    catch (err) { msg('nuMsg', err.message); }
+  }
+  const d = e.target.closest('.u-del');
+  if (d) {
+    if (!confirm(`Xoá người dùng "${d.dataset.name}"? Không thể hoàn tác.`)) return;
+    try { await api('/api/users/delete', { id: d.dataset.id }); msg('nuMsg', `✔ Đã xoá "${d.dataset.name}".`, true); loadUsers(); }
+    catch (err) { msg('nuMsg', err.message); }
+  }
+});
+
+// ---------- Claude token ----------
+const TOK_STATUS = {
+  ok: ['bg-emerald-100 text-emerald-800', 'Hoạt động'],
+  failed: ['bg-rose-100 text-rose-800', 'Hỏng'],
+  unknown: ['bg-slate-100 text-slate-700', 'Chưa kiểm tra'],
+};
+function renderTokens(list) {
+  $('tokList').innerHTML = list.length ? list.map(t => {
+    const [cls, txt] = TOK_STATUS[t.status] || TOK_STATUS.unknown;
+    return `<li class="rounded-xl border ${t.active ? 'border-indigo-400 bg-indigo-50/50' : 'border-slate-200'} px-4 py-3">
+      <div class="flex flex-wrap items-center gap-2">
+        <span class="font-medium">${esc(t.label)}</span>
+        <code class="text-xs text-slate-500">${esc(t.masked)}</code>
+        <span class="text-xs px-2 py-0.5 rounded ${cls}">${txt}</span>
+        ${t.active ? '<span class="text-xs px-2 py-0.5 rounded bg-indigo-600 text-white">Đang dùng</span>' : ''}
+        ${t.source === 'env' ? '<span class="text-xs text-slate-500">(từ file .env)</span>' : ''}
+        <span class="flex-1"></span>
+        <button class="tok-check text-sm text-indigo-600 hover:underline" data-id="${t.id}">Kiểm tra</button>
+        ${t.active ? '' : `<button class="tok-use text-sm text-indigo-600 hover:underline" data-id="${t.id}">Dùng token này</button>`}
+        ${t.source === 'env' ? '' : `<button class="tok-del text-sm text-rose-600 hover:underline" data-id="${t.id}" data-name="${esc(t.label)}">Xoá</button>`}
+      </div>
+      ${t.lastError ? `<div class="text-xs text-rose-700 mt-1 break-all">Lỗi: ${esc(t.lastError)}</div>` : ''}
+      <div class="text-xs text-slate-500 mt-1">Kiểm tra: ${fmtDate(t.lastCheckedAt)} · Dùng gần nhất: ${fmtDate(t.lastUsedAt)}</div>
+    </li>`;
+  }).join('') : '<li class="text-sm text-slate-500">Chưa có token nào.</li>';
+}
+async function loadTokens() {
+  const r = await fetch('/api/tokens', { cache: 'no-store' });
+  const d = await r.json();
+  if (!r.ok) return msg('tokMsg', d.error || 'Không tải được danh sách token');
+  renderTokens(d.tokens);
+}
+function openTokens() { $('userMenu').classList.add('hidden'); $('tokMsg').textContent = ''; $('tokensDlg').classList.remove('hidden'); loadTokens(); }
+$('btnTokens').onclick = openTokens;
+$('tokensClose').onclick = () => $('tokensDlg').classList.add('hidden');
+$('tokForm').onsubmit = async e => {
+  e.preventDefault();
+  const token = $('tokValue').value.trim();
+  if (!token) return msg('tokMsg', 'Hãy dán token vào ô Token.');
+  $('tokAdd').disabled = true; msg('tokMsg', 'Đang lưu và kiểm tra token (tối đa ~1 phút)…', true);
+  try {
+    const r = await api('/api/tokens', { label: $('tokLabel').value.trim(), token, activate: $('tokActivate').checked });
+    renderTokens(r.tokens); $('tokValue').value = ''; $('tokLabel').value = '';
+    msg('tokMsg', r.check.ok ? '✔ Đã thêm, token hoạt động tốt.' : `Đã thêm nhưng kiểm tra thất bại: ${r.check.reason}`, r.check.ok);
+  } catch (err) { msg('tokMsg', err.message); }
+  finally { $('tokAdd').disabled = false; }
+};
+document.addEventListener('click', async e => {
+  if (e.target.closest('.btn-open-tokens')) return openTokens();
+  const c = e.target.closest('.tok-check'), u = e.target.closest('.tok-use'), d = e.target.closest('.tok-del');
+  if (!c && !u && !d) return;
+  try {
+    if (c) { c.textContent = 'Đang kiểm tra…'; const r = await api('/api/tokens/check', { id: c.dataset.id }); renderTokens(r.tokens); msg('tokMsg', r.check.ok ? '✔ Token hoạt động tốt.' : `✖ Token lỗi: ${r.check.reason}`, r.check.ok); }
+    if (u) { const r = await api('/api/tokens/activate', { id: u.dataset.id }); renderTokens(r.tokens); msg('tokMsg', '✔ Đã chuyển sang token này.', true); }
+    if (d) { if (!confirm(`Xoá token "${d.dataset.name}"?`)) return; const r = await api('/api/tokens/delete', { id: d.dataset.id }); renderTokens(r.tokens); msg('tokMsg', '✔ Đã xoá.', true); }
+  } catch (err) { msg('tokMsg', err.message); }
+});
+
+// ---------- init ----------
+$('examples').innerHTML = EXAMPLES.map(([t, d]) =>
+  `<button class="ex text-left p-4 rounded-xl bg-white border border-slate-200 hover:border-indigo-400 hover:shadow-sm" data-t="${esc(d)}">
+     <div class="font-medium mb-1">${esc(t)}</div><div class="text-sm text-slate-500">${esc(d)}</div></button>`).join('');
+document.addEventListener('click', e => {
+  const ex = e.target.closest('.ex'); if (ex) { setMode('feature'); $('input').value = ex.dataset.t; $('input').focus(); }
+  const br = e.target.closest('.btn-resume');
+  if (br) {
+    if (st.busy) return alert('Đang có việc chạy. Hãy đợi xong hoặc bấm Dừng.');
+    document.querySelectorAll('.btn-resume').forEach(x => x.remove());
+    hideEmpty();
+    runJob('run', '/api/run', { mode: 'resume', slug: br.dataset.slug });
+    return;
+  }
+  const bd = e.target.closest('.btn-doctor');
+  if (bd && st.lastToolError) { bd.remove(); runDoctor({ errors: st.lastToolError.errors, log: st.lastToolError.log }); }
+  const f = e.target.closest('.file'); if (f) openFile(f.dataset.p);
+  const m = e.target.closest('.mode-btn'); if (m) setMode(m.dataset.mode);
+});
+$('btnSend').onclick = () => send($('input').value);
+$('input').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send($('input').value); } });
+$('btnStop').onclick = async () => {
+  if (!confirm('Dừng đội agent? Phần việc đang làm dở sẽ bị ngắt.')) return;
+  await fetch('/api/stop', { method: 'POST' });
+  addActivity(st.runKind === 'doctor' ? 'doctor' : 'leader', '⏹ Đang dừng tất cả các session…', 'error');
+};
+$('btnNew').onclick = () => {
+  if (st.busy) return alert('Đội đang làm việc. Hãy bấm Dừng trước.');
+  if (!confirm('Bắt đầu cuộc trò chuyện mới? Đội agent sẽ không nhớ nội dung cũ (code và tài liệu vẫn giữ nguyên).')) return;
+  st.sessionId = ''; st.steps = {}; st.stageTitle = {}; st.round = 0;
+  $('messages').innerHTML = ''; $('empty').classList.remove('hidden');
+  renderPipeline(); save();
+};
+$('btnRefresh').onclick = loadTree;
+$('btnDoctor').onclick = () => {
+  if (st.busy) return alert('Đang có việc chạy. Hãy đợi xong hoặc bấm Dừng.');
+  $('doctorDlg').classList.remove('hidden');
+  $('doctorText').focus();
+};
+$('doctorCancel').onclick = () => $('doctorDlg').classList.add('hidden');
+$('doctorGo').onclick = () => {
+  const t = $('doctorText').value.trim();
+  if (!t) return $('doctorText').focus();
+  $('doctorDlg').classList.add('hidden'); $('doctorText').value = '';
+  hideEmpty(); addUser('🛠 Báo lỗi công cụ: ' + t);
+  runDoctor({ errors: [t], log: st.lastToolError?.log, manual: true });
+};
+$('viewerClose').onclick = () => $('viewer').classList.add('hidden');
+$('viewer').onclick = e => { if (e.target.id === 'viewer') $('viewer').classList.add('hidden'); };
+$('btnMenu').onclick = () => { $('sidebar').classList.toggle('hidden'); $('sidebar').classList.toggle('flex'); };
+
+(async () => {
+  if (!(await loadMe().catch(() => null))) return;
+  setMode(st.mode);
+  try { st.steps = JSON.parse(localStorage.getItem('steps') || '{}'); } catch {}
+  try { st.stageTitle = JSON.parse(localStorage.getItem('stageTitle') || '{}'); } catch {}
+  st.round = Number(localStorage.getItem('round') || 0);
+  for (const k in st.steps) if (st.steps[k] === 'run') st.steps[k] = 'wait';
+  renderPipeline();
+  const saved = localStorage.getItem('chatHtml');
+  if (saved) { $('messages').innerHTML = saved; hideEmpty(); scrollToLatest(); }
+  try {
+    const info = await (await fetch('/api/info')).json();
+    st.workspace = info.workspace;
+    $('wsPath').textContent = '📂 ' + info.workspace;
+    setBusy(false);
+    if (!info.hasToken) {
+      $('status').textContent = '● Chưa có token';
+      $('status').className = 'text-sm px-3 py-1 rounded-full bg-rose-100 text-rose-700';
+      addNotice(`⚠️ Chưa có Claude token dùng được. ${st.me?.role === 'superadmin' ? '<br><button class="btn-open-tokens mt-2 px-3 py-1.5 rounded-lg bg-indigo-600 text-white hover:bg-indigo-700">🔑 Thêm token</button>' : 'Hãy báo Super Admin thêm token.'}`, 'error');
+    }
+    if (info.busy) addNotice('Đội agent vẫn đang chạy một việc trước đó. Bạn có thể bấm Dừng nếu muốn.', 'error');
+    if (!info.busy) {
+      const p = await (await fetch('/api/pipeline/latest', { cache: 'no-store' })).json().catch(() => ({}));
+      if (p.slug && ['running', 'error', 'stopped'].includes(p.status)) {
+        st.lastSlug = p.slug;
+        document.querySelectorAll('.btn-resume').forEach(x => x.remove());
+        hideEmpty();
+        addNotice(`⏸ Quy trình gần nhất "<b>${esc(String(p.task || '').slice(0, 80))}</b>" đang dừng ở bước <b>${esc(STAGE_NAME[p.stage] || p.stage)}</b>${p.round ? ` (vòng sửa lỗi ${p.round})` : ''}.${p.error ? `<br><span class="text-xs">${esc(p.error)}</span>` : ''}<br>${resumeBtn(p.slug)}`, 'error');
+      }
+    }
+  } catch { $('wsPath').textContent = 'Không kết nối được máy chủ'; }
+  scrollToLatest();
+  loadTree();
+})();
+window.addEventListener('load', scrollToLatest);
+</script>
+</body>
+</html>

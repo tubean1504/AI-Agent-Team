@@ -1,0 +1,8 @@
+.env
+.env.*
+!.env.example
+node_modules/
+logs/
+dist/
+build/
+.claude/settings.local.json

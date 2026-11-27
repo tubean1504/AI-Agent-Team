@@ -1,0 +1,603 @@
+// AI Dev Team - local web app
+// Chạy đội agent (BA, Leader, Backend, Frontend, Tester) qua Claude Code CLI,
+// kèm Tool Doctor: tự điều tra và sửa lỗi của chính công cụ.
+// Không cần cài thư viện: chỉ cần Node.js 18+ và Claude Code.
+'use strict';
+
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const os = require('os');
+const { spawn, spawnSync, execFile } = require('child_process');
+
+const ROOT = __dirname;
+loadEnv(path.join(ROOT, '.env'));
+const auth = require('./auth')({ dataDir: path.join(ROOT, 'data') });
+const tokens = require('./tokens')({ dataDir: path.join(ROOT, 'data') });
+
+const PORT = Number(process.env.PORT) || 3000;
+const WORKSPACE = path.resolve(process.env.WORKSPACE || path.join(ROOT, 'workspace'));
+const CLAUDE_BIN = resolveClaudeBin();
+const pipeline = require('./pipeline')({
+  workspace: WORKSPACE, templateDir: path.join(ROOT, 'template'),
+  maxRounds: Math.max(1, Number(process.env.MAX_FIX_ROUNDS) || 3),
+});
+const IS_WIN = process.platform === 'win32';
+const LOGS = path.join(ROOT, 'logs');
+const BACKUPS = path.join(ROOT, 'backups');
+const RESTART_CODE = 42;
+const UNDER_LAUNCHER = process.env.AIDT_LAUNCHER === '1';
+const AUTO_FIX = (process.env.AUTO_FIX || 'on').toLowerCase() !== 'off';
+const AUTO_FIX_PER_HOUR = 3;
+const IGNORE = new Set(['node_modules', '.git', 'logs', '.env', 'vendor', 'target', 'dist', 'build', '.next', 'backups']);
+
+let current = null;          // job đang chạy (1 job tại một thời điểm, có thể gồm nhiều session song song)
+const autoFixTimes = [];
+
+// ---------- helpers ----------
+function loadEnv(file) {
+  if (!fs.existsSync(file)) return;
+  for (const raw of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line.startsWith('#') || !line.includes('=')) continue;
+    const i = line.indexOf('=');
+    const k = line.slice(0, i).trim();
+    const v = line.slice(i + 1).trim().replace(/^["']|["']$/g, '');
+    if (!(k in process.env)) process.env[k] = v;
+  }
+}
+
+function resolveClaudeBin() {
+  if (process.env.CLAUDE_BIN) return process.env.CLAUDE_BIN;
+  const local = path.join(os.homedir(), '.local', 'bin', process.platform === 'win32' ? 'claude.exe' : 'claude');
+  return fs.existsSync(local) ? local : 'claude';
+}
+
+const stamp = () => new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+const rel = p => path.relative(ROOT, p).replace(/\\/g, '/');
+const q = s => (IS_WIN ? `"${s}"` : s); // quote tham số khi chạy qua cmd trên Windows
+
+function copyDirNoOverwrite(src, dst) {
+  fs.mkdirSync(dst, { recursive: true });
+  for (const e of fs.readdirSync(src, { withFileTypes: true })) {
+    const s = path.join(src, e.name), d = path.join(dst, e.name);
+    if (e.isDirectory()) copyDirNoOverwrite(s, d);
+    else if (!fs.existsSync(d)) fs.copyFileSync(s, d);
+  }
+}
+
+function ensureWorkspace() {
+  fs.mkdirSync(WORKSPACE, { recursive: true });
+  // Nâng cấp từ bản cũ: CLAUDE.md cũ bắt mọi session đóng vai Leader → cất đi, dùng quy tắc chung mới
+  const md = path.join(WORKSPACE, 'CLAUDE.md');
+  if (fs.existsSync(md) && fs.readFileSync(md, 'utf8').includes('Vai trò: AGENT LEADER')) {
+    fs.renameSync(md, path.join(WORKSPACE, `CLAUDE.old-${stamp()}.md`));
+  }
+  copyDirNoOverwrite(path.join(ROOT, 'template'), WORKSPACE);
+  ensureMcp();
+}
+
+// Playwright MCP (Microsoft) cho Tester/Frontend: tự mở trình duyệt, xem và chụp giao diện.
+// Ghi/gộp vào <WORKSPACE>/.mcp.json (không xoá cấu hình MCP khác của người dùng). Tắt bằng PLAYWRIGHT_MCP=off.
+const PLAYWRIGHT_MCP = (process.env.PLAYWRIGHT_MCP || 'on').toLowerCase() !== 'off';
+function ensureMcp() {
+  if (!PLAYWRIGHT_MCP) return;
+  const file = path.join(WORKSPACE, '.mcp.json');
+  let cfg = {};
+  try { cfg = JSON.parse(fs.readFileSync(file, 'utf8')); } catch {}
+  cfg.mcpServers = cfg.mcpServers || {};
+  if (cfg.mcpServers.playwright) return;
+  const args = ['-y', '@playwright/mcp@latest', '--headless', '--isolated'];
+  cfg.mcpServers.playwright = IS_WIN ? { command: 'cmd', args: ['/c', 'npx', ...args] } : { command: 'npx', args };
+  fs.writeFileSync(file, JSON.stringify(cfg, null, 2));
+}
+
+function safePath(relPath) {
+  const p = path.resolve(WORKSPACE, relPath || '.');
+  if (p !== WORKSPACE && !p.startsWith(WORKSPACE + path.sep)) throw new Error('Đường dẫn không hợp lệ');
+  return p;
+}
+
+function keepNewest(dir, n) {
+  if (!fs.existsSync(dir)) return;
+  const items = fs.readdirSync(dir).sort();
+  for (const name of items.slice(0, Math.max(0, items.length - n))) {
+    fs.rmSync(path.join(dir, name), { recursive: true, force: true });
+  }
+}
+
+// ---------- quyền cho agent (chạy tự động, không có ai bấm Approve) ----------
+//  full (mặc định): được chạy mọi lệnh, trừ danh sách cấm (deny).
+//  safe: chỉ các lệnh trong danh sách cho phép.
+const PERMISSION_LEVEL = (process.env.AGENT_PERMISSION || 'full').toLowerCase();
+const BASE_TOOLS = ['Read', 'Write', 'Edit', 'MultiEdit', 'Glob', 'Grep', 'Task', 'TodoWrite', 'WebSearch', 'WebFetch'];
+const SAFE_BASH = [
+  'npm', 'npx', 'pnpm', 'yarn', 'node', 'php', 'composer', 'mvn', './mvnw', './gradlew', 'gradle', 'java', 'javac',
+  'python', 'python3', 'pip', 'go', 'dotnet', 'mysql', 'psql', 'sqlite3', 'docker', 'curl',
+  'ls', 'cat', 'head', 'tail', 'grep', 'find', 'wc', 'which', 'where', 'echo', 'pwd', 'cd', 'mkdir', 'cp', 'mv', 'touch',
+  'sort', 'uniq', 'sed', 'awk', 'tree', 'test', 'git status', 'git diff', 'git log', 'git init', 'git add',
+].map(c => `Bash(${c}:*)`);
+const DENY = [
+  'Read(./.env)', 'Read(./.env.*)', 'Read(**/.env)', 'Edit(./.env)', 'Write(./.env)',
+  'Read(./data/**)', 'Edit(./data/**)', 'Write(./data/**)',
+  'Bash(git push:*)', 'Bash(rm -rf /:*)', 'Bash(rm -rf ~:*)', 'Bash(sudo:*)',
+  'Bash(shutdown:*)', 'Bash(reboot:*)', 'Bash(format:*)', 'Bash(del /s:*)', 'Bash(rd /s:*)',
+];
+
+function writePermissions(dir) {
+  const file = path.join(dir, '.claude', 'settings.local.json');
+  let cfg = {};
+  try { cfg = JSON.parse(fs.readFileSync(file, 'utf8')); } catch {}
+  const mcp = PLAYWRIGHT_MCP ? ['mcp__playwright'] : [];
+  cfg.permissions = {
+    allow: PERMISSION_LEVEL === 'safe' ? [...BASE_TOOLS, ...mcp, ...SAFE_BASH] : [...BASE_TOOLS, ...mcp, 'Bash'],
+    deny: DENY,
+  };
+  // Chạy tự động nên không có ai bấm "trust" MCP của dự án → bật sẵn các MCP server trong .mcp.json
+  if (PLAYWRIGHT_MCP) cfg.enableAllProjectMcpServers = true;
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(cfg, null, 2));
+}
+
+// ---------- phát hiện lỗi công cụ ----------
+// Chỉ bắt lỗi của công cụ / môi trường, không bắt lỗi nghiệp vụ của sản phẩm (vd test 401 của app).
+const TOOL_ERR = /requires approval|permission to use|haven't granted|not allowed|was blocked|denied by|command not found|is not recognized as an internal|ENOENT|EACCES|spawn /i;
+const STDERR_NOISE = /^(\(node:\d+\) )?(warning|deprecationwarning|experimentalwarning)/i;
+
+function toText(content) {
+  if (Array.isArray(content)) return content.map(x => x.text || '').join(' ');
+  return String(content || '');
+}
+
+function collectErrors(obj, errors, agent = '') {
+  const tag = agent ? `[${agent}] ` : '';
+  if (obj.type === 'user') {
+    for (const c of obj.message?.content || []) {
+      if (c.type === 'tool_result' && c.is_error) {
+        const t = toText(c.content);
+        if (TOOL_ERR.test(t)) errors.push(tag + 'Công cụ bị lỗi: ' + t.slice(0, 400));
+      }
+    }
+  } else if (obj.type === 'result') {
+    if (obj.is_error || (obj.subtype && obj.subtype !== 'success')) {
+      errors.push(`${tag}Kết thúc lỗi (${obj.subtype || 'error'}): ${String(obj.result || '').slice(0, 300)}`);
+    }
+    if (Array.isArray(obj.permission_denials) && obj.permission_denials.length) {
+      const names = obj.permission_denials.map(d => d.tool_name + (d.tool_input?.command ? `: ${d.tool_input.command}` : ''));
+      errors.push(tag + 'Bị từ chối quyền: ' + names.slice(0, 5).join(' | '));
+    }
+  }
+}
+
+// ---------- chạy job: một hoặc nhiều session Claude, stream NDJSON về trình duyệt ----------
+// Mỗi agent (BA, Leader, Backend, Frontend, Tester, Doctor) là một tiến trình `claude -p` riêng,
+// có session riêng (resume bằng --resume <session_id>).
+function startJob(res, { kind, user, run, onFinish, afterEnd }) {
+  fs.mkdirSync(LOGS, { recursive: true });
+  keepNewest(LOGS, 60);
+  const logFile = path.join(LOGS, `${kind}-${stamp()}.ndjson`);
+  const log = fs.createWriteStream(logFile);
+  log.write(JSON.stringify({ type: 'meta', kind, user: user?.username || null, at: new Date().toISOString() }) + '\n');
+
+  const job = { kind, children: new Set(), stopped: false, errors: [] };
+  current = job;
+
+  res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no' });
+  const send = obj => {
+    const line = JSON.stringify(obj) + '\n';
+    log.write(line);
+    try { res.write(line); } catch {}
+  };
+
+  // Chạy một lượt `claude -p` với một token cụ thể
+  const runOnce = ({ agent, prompt, sessionId, cwd, extraArgs }, tok) => new Promise(resolve => {
+    const args = ['-p', '--output-format', 'stream-json', '--verbose', '--permission-mode', 'acceptEdits'];
+    if (sessionId && /^[\w-]+$/.test(sessionId)) args.push('--resume', sessionId);
+    const model = process.env[`MODEL_${String(agent).toUpperCase()}`];
+    if (model && /^[\w.\-[\]]+$/.test(model)) args.push('--model', model);
+    args.push(...extraArgs);
+
+    const errs = [];
+    let authReason = null;
+    let child;
+    try {
+      child = spawn(q(CLAUDE_BIN), args, { cwd, env: tokens.envFor(tok), shell: IS_WIN, windowsHide: true });
+    } catch (e) {
+      errs.push(`[${agent}] Không chạy được Claude Code: ${e.message}`);
+      return resolve({ ok: false, sessionId, errs });
+    }
+    job.children.add(child);
+
+    let buf = '', sid = sessionId || null, resultOk = false;
+    const handleLine = line => {
+      if (!line.trim()) return;
+      let obj;
+      try { obj = JSON.parse(line); } catch { obj = { type: 'log', text: line }; }
+      obj.agent = agent;
+      if (obj.session_id) sid = obj.session_id;
+      if (obj.type === 'result') {
+        resultOk = !obj.is_error && (!obj.subtype || obj.subtype === 'success');
+        if (!resultOk && tokens.AUTH_ERR.test(String(obj.result || ''))) authReason = String(obj.result).slice(0, 200);
+      }
+      collectErrors(obj, errs, agent);
+      send(obj);
+    };
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', chunk => {
+      buf += chunk;
+      let i;
+      while ((i = buf.indexOf('\n')) >= 0) { const line = buf.slice(0, i); buf = buf.slice(i + 1); handleLine(line); }
+    });
+    child.stderr.setEncoding('utf8');
+    child.stderr.on('data', t => {
+      const s = t.trim();
+      if (s && tokens.AUTH_ERR.test(s)) authReason = authReason || s.slice(0, 200);
+      if (s && !STDERR_NOISE.test(s)) errs.push(`[${agent}] stderr: ${s.slice(0, 400)}`);
+      send({ type: 'stderr', agent, text: t });
+    });
+    child.on('error', err => errs.push(`[${agent}] Không chạy được Claude Code (${CLAUDE_BIN}): ${err.message}`));
+    child.on('close', code => {
+      if (buf.trim()) handleLine(buf);
+      job.children.delete(child);
+      if (code !== 0 && code !== null && !job.stopped) errs.push(`[${agent}] Claude Code thoát với mã ${code}`);
+      const ok = code === 0 && resultOk && !job.stopped;
+      if (ok) authReason = null;
+      resolve({ ok, code, sessionId: sid, stopped: job.stopped, errs, authReason });
+    });
+    child.stdin.end(prompt);
+  });
+
+  // Chạy agent; nếu token hỏng thì đánh dấu, tự chuyển sang token kế tiếp và chạy lại (giữ nguyên session)
+  const runAgent = async ({ agent, prompt, sessionId, cwd = WORKSPACE, extraArgs = [] }) => {
+    if (job.stopped) return { ok: false, stopped: true, sessionId };
+    for (let attempt = 0; attempt < 10; attempt++) {
+      const tok = tokens.current();
+      if (!tok) {
+        send({ type: 'token_exhausted', agent });
+        return { ok: false, sessionId, noToken: true };
+      }
+      const r = await runOnce({ agent, prompt, sessionId, cwd, extraArgs }, tok);
+      if (r.ok) { tokens.markOk(tok.id); return r; }
+      if (r.authReason && !r.stopped) {
+        const next = tokens.markFailed(tok.id, r.authReason);
+        send({ type: 'token_switch', agent, from: tok.label, to: next?.label || null, reason: r.authReason });
+        if (next) continue; // chạy lại bước này bằng token mới
+        send({ type: 'token_exhausted', agent });
+        return { ok: false, sessionId, noToken: true };
+      }
+      job.errors.push(...r.errs);
+      return r;
+    }
+    return { ok: false, sessionId };
+  };
+
+  const ctx = { send, runAgent, user, stopped: () => job.stopped };
+  (async () => {
+    try {
+      await run(ctx);
+    } catch (e) {
+      job.errors.push('Lỗi công cụ: ' + e.message);
+      send({ type: 'stderr', text: String(e.stack || e) });
+    }
+    try {
+      for (const extra of (onFinish ? onFinish(job) : []) || []) send(extra);
+    } catch (e) { send({ type: 'stderr', text: String(e.stack || e) }); }
+    const uniq = [...new Set(job.errors)];
+    if (uniq.length && kind === 'run' && !job.stopped) {
+      send({ type: 'tool_error', errors: uniq.slice(0, 10), log: rel(logFile), autoFix: AUTO_FIX });
+    }
+    send({ type: 'done', stopped: job.stopped });
+    if (current === job) current = null;
+    log.end();
+    res.end();
+    if (afterEnd) afterEnd();
+  })();
+}
+
+function stopJob(job) {
+  if (!job) return;
+  job.stopped = true;
+  for (const child of job.children) {
+    if (child.exitCode !== null) continue;
+    if (IS_WIN) execFile('taskkill', ['/pid', String(child.pid), '/T', '/F'], () => {});
+    else child.kill('SIGTERM');
+  }
+}
+
+// ---------- đội agent ----------
+function runTeam(res, body, user) {
+  const mode = body.mode === 'feature' || body.mode === 'resume' ? body.mode : 'chat';
+  const message = String(body.message || '').trim();
+  if (mode !== 'resume' && !message) return json(res, 400, { error: 'Bạn chưa nhập yêu cầu.' });
+  if (current) return json(res, 409, { error: 'Đang có việc chạy. Hãy đợi xong hoặc bấm Dừng.' });
+  if (!tokens.hasAny()) {
+    return json(res, 400, { error: 'Không còn Claude token dùng được. Super Admin hãy vào menu 🔑 Claude token để thêm hoặc bật lại token.' });
+  }
+  ensureWorkspace();
+  writePermissions(WORKSPACE);
+
+  if (mode === 'feature' || mode === 'resume') {
+    let st;
+    if (mode === 'resume') {
+      st = pipeline.load(body.slug);
+      if (!st) return json(res, 404, { error: 'Không tìm thấy quy trình để tiếp tục.' });
+      if (st.status === 'done') return json(res, 400, { error: 'Quy trình này đã hoàn thành.' });
+      st.resumed = true;
+    } else {
+      st = pipeline.create(message, user);
+    }
+    return startJob(res, { kind: 'run', user, run: ctx => pipeline.execute(ctx, st) });
+  }
+
+  // Hỏi nhanh: một session trợ lý riêng (giữ ngữ cảnh qua sessionId phía trình duyệt)
+  startJob(res, {
+    kind: 'run', user,
+    run: async ctx => {
+      const r = await ctx.runAgent({ agent: 'assistant', prompt: message, sessionId: body.sessionId });
+      if (r.sessionId) ctx.send({ type: 'chat_session', sessionId: r.sessionId });
+    },
+  });
+}
+
+// ---------- Tool Doctor ----------
+const BACKUP_ITEMS = ['server.js', 'launcher.js', 'auth.js', 'pipeline.js', 'tokens.js', 'start.cmd', 'CLAUDE.md', 'public', 'template', '.claude/agents'];
+const WATCH_SKIP = new Set(['node_modules', 'logs', 'backups', 'workspace', '.env', '.git', 'vendor', 'data']);
+
+function makeBackup() {
+  const dir = path.join(BACKUPS, stamp());
+  for (const item of BACKUP_ITEMS) {
+    const src = path.join(ROOT, item);
+    if (fs.existsSync(src)) fs.cpSync(src, path.join(dir, item), { recursive: true });
+  }
+  keepNewest(BACKUPS, 10);
+  return dir;
+}
+
+function snapshot(dir = ROOT, base = '', out = {}) {
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (WATCH_SKIP.has(e.name) || (e.name === 'settings.local.json')) continue;
+    const p = path.join(dir, e.name), r = base ? `${base}/${e.name}` : e.name;
+    if (e.isDirectory()) snapshot(p, r, out);
+    else { const s = fs.statSync(p); out[r] = `${s.mtimeMs}:${s.size}`; }
+  }
+  return out;
+}
+
+function diffSnap(before, after) {
+  const changed = [];
+  for (const k of Object.keys(after)) if (before[k] !== after[k]) changed.push(k);
+  return changed;
+}
+
+function buildDoctorPrompt(body, backupDir) {
+  const errors = (Array.isArray(body.errors) ? body.errors : [String(body.errors || '')]).slice(0, 10);
+  return [
+    'Bạn là TOOL DOCTOR của ứng dụng AI Dev Team. Làm đúng quy trình trong CLAUDE.md của thư mục này.',
+    '',
+    body.manual ? 'Người dùng báo lỗi công cụ:' : 'Ứng dụng tự phát hiện lỗi trong lượt chạy gần nhất của đội agent:',
+    ...errors.map(e => '- ' + e),
+    '',
+    'Thông tin:',
+    `- Log lượt chạy lỗi: ${body.log || '(không có)'}  (NDJSON, trong thư mục logs/)`,
+    `- Thư mục dự án của đội agent (WORKSPACE): ${WORKSPACE}`,
+    `- Bản sao lưu trước khi sửa: ${rel(backupDir)}`,
+    `- Hệ điều hành: ${process.platform} ${os.release()} · Node ${process.version}`,
+    `- Claude Code: ${CLAUDE_BIN} · Quyền agent: ${PERMISSION_LEVEL} · Chạy qua launcher: ${UNDER_LAUNCHER ? 'có' : 'không'}`,
+    '',
+    'Kết thúc bằng báo cáo ngắn, tiếng Việt dễ hiểu cho người mới: Nguyên nhân · Đã sửa gì · Người dùng cần làm gì tiếp.',
+  ].join('\n');
+}
+
+function runDoctor(res, body, user) {
+  if (current) return json(res, 409, { error: 'Đang có việc chạy. Hãy đợi xong hoặc bấm Dừng.' });
+  if (body.auto) {
+    const now = Date.now();
+    while (autoFixTimes.length && now - autoFixTimes[0] > 3600e3) autoFixTimes.shift();
+    if (!AUTO_FIX) return json(res, 403, { error: 'Tự sửa đang tắt (AUTO_FIX=off).' });
+    if (autoFixTimes.length >= AUTO_FIX_PER_HOUR) {
+      return json(res, 429, { error: `Tool Doctor đã tự sửa ${AUTO_FIX_PER_HOUR} lần trong 1 giờ. Tạm dừng tự sửa để tránh lặp; bạn có thể bấm sửa thủ công.` });
+    }
+    autoFixTimes.push(now);
+  }
+  writePermissions(ROOT);
+  const backupDir = makeBackup();
+  const before = snapshot();
+  let restart = false;
+
+  startJob(res, {
+    kind: 'doctor',
+    user,
+    run: ctx => ctx.runAgent({ agent: 'doctor', prompt: buildDoctorPrompt(body, backupDir), cwd: ROOT, extraArgs: ['--add-dir', q(WORKSPACE)] }),
+    onFinish: () => {
+      const out = [];
+      const changed = diffSnap(before, snapshot());
+      if (changed.length) out.push({ type: 'doctor_changes', files: changed, backup: rel(backupDir) });
+      const jsChanged = changed.filter(f => ['server.js', 'launcher.js', 'auth.js', 'pipeline.js', 'tokens.js'].includes(f));
+      for (const f of jsChanged) {
+        const r = spawnSync(process.execPath, ['--check', path.join(ROOT, f)]);
+        if (r.status !== 0) {
+          fs.copyFileSync(path.join(backupDir, f), path.join(ROOT, f));
+          out.push({ type: 'doctor_rollback', file: f, reason: String(r.stderr).slice(0, 500) });
+        } else if (f !== 'launcher.js') restart = true;
+      }
+      if (restart) out.push({ type: 'restart', supported: UNDER_LAUNCHER });
+      else if (changed.some(f => f.startsWith('public/'))) out.push({ type: 'reload' });
+      return out;
+    },
+    afterEnd: () => {
+      if (restart && UNDER_LAUNCHER) setTimeout(() => process.exit(RESTART_CODE), 600);
+    },
+  });
+}
+
+// ---------- kiểm tra một Claude token (gửi 1 câu hỏi ngắn) ----------
+function checkToken(id) {
+  const tok = tokens.get(id);
+  if (!tok) return Promise.reject(new Error('Không tìm thấy token.'));
+  return new Promise(resolve => {
+    let out = '', err = '', done = false;
+    const child = spawn(q(CLAUDE_BIN), ['-p', '--output-format', 'json', '--max-turns', '1'],
+      { cwd: WORKSPACE, env: tokens.envFor(tok), shell: IS_WIN, windowsHide: true });
+    const finish = (ok, reason) => {
+      if (done) return; done = true;
+      clearTimeout(timer);
+      const at = new Date().toISOString();
+      tokens.setStatus(id, ok ? { status: 'ok', lastError: null, lastCheckedAt: at } : { status: 'failed', lastError: String(reason).slice(0, 300), lastCheckedAt: at });
+      resolve({ ok, reason: ok ? null : String(reason).slice(0, 300) });
+    };
+    const timer = setTimeout(() => {
+      if (IS_WIN) execFile('taskkill', ['/pid', String(child.pid), '/T', '/F'], () => {}); else child.kill('SIGTERM');
+      finish(false, 'Quá thời gian chờ (90 giây)');
+    }, 90000);
+    child.stdout.on('data', d => { out += d; });
+    child.stderr.on('data', d => { err += d; });
+    child.on('error', e => finish(false, e.message));
+    child.on('close', code => {
+      let obj = null;
+      for (const line of out.trim().split(/\r?\n/).reverse()) { try { obj = JSON.parse(line); break; } catch {} }
+      if (obj && !obj.is_error) finish(true);
+      else finish(false, (obj && obj.result) || err.trim() || `Claude Code thoát với mã ${code}`);
+    });
+    child.stdin.end('Trả lời đúng một chữ: OK');
+  });
+}
+
+// ---------- http ----------
+
+function listTree(dir, base = '', out = [], depth = 0) {
+  if (depth > 6 || out.length > 800) return out;
+  let entries;
+  try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return out; }
+  entries.sort((a, b) => (b.isDirectory() - a.isDirectory()) || a.name.localeCompare(b.name));
+  for (const e of entries) {
+    if (IGNORE.has(e.name)) continue;
+    const r = base ? `${base}/${e.name}` : e.name;
+    if (e.isDirectory()) { out.push({ path: r, type: 'dir', depth }); listTree(path.join(dir, e.name), r, out, depth + 1); }
+    else out.push({ path: r, type: 'file', depth });
+  }
+  return out;
+}
+
+function json(res, code, data) {
+  res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' });
+  res.end(JSON.stringify(data));
+}
+
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    let b = '';
+    req.on('data', c => { b += c; if (b.length > 1e6) req.destroy(); });
+    req.on('end', () => { try { resolve(b ? JSON.parse(b) : {}); } catch (e) { reject(e); } });
+  });
+}
+
+function serveFile(res, file, type) {
+  res.writeHead(200, { 'Content-Type': `${type}; charset=utf-8`, 'Cache-Control': 'no-cache' });
+  fs.createReadStream(file).pipe(res);
+}
+
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, `http://${req.headers.host}`);
+  try {
+    // ----- công khai -----
+    if (req.method === 'GET' && url.pathname === '/login') return serveFile(res, path.join(ROOT, 'public', 'login.html'), 'text/html');
+    if (req.method === 'GET' && url.pathname === '/passkey.js') return serveFile(res, path.join(ROOT, 'public', 'passkey.js'), 'application/javascript');
+    if (req.method === 'GET' && url.pathname.startsWith('/vendor/')) {
+      const name = path.basename(url.pathname);
+      const file = path.join(ROOT, 'public', 'vendor', name);
+      if (!fs.existsSync(file)) return json(res, 404, { error: 'Not found' });
+      res.writeHead(200, { 'Content-Type': (name.endsWith('.css') ? 'text/css' : 'application/javascript') + '; charset=utf-8', 'Cache-Control': 'no-cache' });
+      return fs.createReadStream(file).pipe(res);
+    }
+    if (await auth.handle(req, res, url)) return; // /api/auth/*, /api/me*, /api/users*
+
+    // ----- phải đăng nhập -----
+    const user = auth.getUser(req);
+    if (!user) {
+      if (url.pathname.startsWith('/api/')) return json(res, 401, { error: 'Phiên đăng nhập đã hết. Hãy đăng nhập lại.' });
+      res.writeHead(302, { Location: '/login' });
+      return res.end();
+    }
+    if (req.method === 'POST' && !String(req.headers['content-type'] || '').includes('application/json')) {
+      return json(res, 415, { error: 'Yêu cầu không hợp lệ' });
+    }
+    if (user.mustChangePassword && req.method === 'POST' && ['/api/run', '/api/doctor'].includes(url.pathname)) {
+      return json(res, 403, { error: 'Bạn cần đổi mật khẩu trước khi sử dụng.' });
+    }
+    if (req.method === 'GET' && (url.pathname === '/' || url.pathname === '/index.html')) {
+      return serveFile(res, path.join(ROOT, 'public', 'index.html'), 'text/html');
+    }
+    // ----- Claude token (chỉ Super Admin) -----
+    if (url.pathname.startsWith('/api/tokens')) {
+      if (user.role !== 'superadmin') return json(res, 403, { error: 'Chỉ Super Admin mới quản lý được Claude token.' });
+      try {
+        const body = req.method === 'POST' ? await readBody(req) : {};
+        if (req.method === 'GET' && url.pathname === '/api/tokens') return json(res, 200, { tokens: tokens.publicList() });
+        if (req.method === 'POST' && url.pathname === '/api/tokens') {
+          const id = tokens.add(body.label, body.token);
+          const check = await checkToken(id);
+          if (check.ok && body.activate) tokens.activate(id);
+          return json(res, 200, { ok: true, id, check, tokens: tokens.publicList() });
+        }
+        if (req.method === 'POST' && url.pathname === '/api/tokens/check') {
+          const check = await checkToken(body.id);
+          return json(res, 200, { ok: true, check, tokens: tokens.publicList() });
+        }
+        if (req.method === 'POST' && url.pathname === '/api/tokens/activate') { tokens.activate(body.id); return json(res, 200, { ok: true, tokens: tokens.publicList() }); }
+        if (req.method === 'POST' && url.pathname === '/api/tokens/delete') { tokens.remove(body.id); return json(res, 200, { ok: true, tokens: tokens.publicList() }); }
+        return json(res, 404, { error: 'Not found' });
+      } catch (e) { return json(res, 400, { error: e.message }); }
+    }
+    if (req.method === 'GET' && url.pathname === '/api/info') {
+      return json(res, 200, {
+        workspace: WORKSPACE, claudeBin: CLAUDE_BIN,
+        hasToken: tokens.hasAny(), token: tokens.current()?.label || null,
+        busy: Boolean(current), busyKind: current?.kind || null,
+        autoFix: AUTO_FIX, launcher: UNDER_LAUNCHER, permission: PERMISSION_LEVEL,
+      });
+    }
+    if (req.method === 'POST' && url.pathname === '/api/run') return runTeam(res, await readBody(req), user);
+    if (req.method === 'POST' && url.pathname === '/api/doctor') return runDoctor(res, await readBody(req), user);
+    if (req.method === 'POST' && url.pathname === '/api/stop') { stopJob(current); return json(res, 200, { ok: true }); }
+    if (req.method === 'GET' && url.pathname === '/api/pipeline/latest') {
+      const st = pipeline.latest();
+      return json(res, 200, st ? { slug: st.slug, task: st.task, status: st.status, stage: st.stage, round: st.round, error: st.error || null, updatedAt: st.updatedAt } : {});
+    }
+    if (req.method === 'GET' && url.pathname === '/api/files') { ensureWorkspace(); return json(res, 200, { files: listTree(WORKSPACE) }); }
+    if (req.method === 'GET' && url.pathname === '/api/file') {
+      const p = safePath(url.searchParams.get('p'));
+      if (fs.statSync(p).size > 300 * 1024) return json(res, 200, { content: '(File quá lớn để xem ở đây)' });
+      return json(res, 200, { content: fs.readFileSync(p, 'utf8') });
+    }
+    json(res, 404, { error: 'Not found' });
+  } catch (e) {
+    json(res, 500, { error: e.message });
+  }
+});
+
+process.on('uncaughtException', e => {
+  try { fs.mkdirSync(LOGS, { recursive: true }); fs.appendFileSync(path.join(LOGS, 'server-crash.log'), `[${new Date().toISOString()}] ${e.stack}\n`); } catch {}
+  console.error(e);
+  process.exit(1);
+});
+
+ensureWorkspace();
+server.on('error', e => {
+  if (e.code === 'EADDRINUSE') {
+    console.log('');
+    console.log(`  AI Dev Team đã đang chạy ở cổng ${PORT} (có thể đã tự khởi động cùng Windows).`);
+    console.log(`  Mở trình duyệt vào http://localhost:${PORT} để dùng. Cửa sổ này có thể đóng.`);
+    process.exit(0);
+  }
+  throw e;
+});
+server.listen(PORT, '127.0.0.1', () => {
+  console.log('');
+  console.log('  AI Dev Team đang chạy:  http://localhost:' + PORT);
+  console.log('  Thư mục dự án:          ' + WORKSPACE);
+  console.log('  Claude Code:            ' + CLAUDE_BIN);
+  console.log('  Quyền agent:            ' + (PERMISSION_LEVEL === 'safe' ? 'safe (chỉ lệnh trong danh sách)' : 'full (mọi lệnh trừ danh sách cấm)'));
+  console.log('  Tool Doctor tự sửa:     ' + (AUTO_FIX ? 'bật' : 'tắt'));
+  console.log('  Claude token:           ' + (tokens.current() ? `đang dùng "${tokens.current().label}"` : 'CHƯA CÓ - điền vào .env hoặc thêm trong app'));
+  console.log('');
+});
