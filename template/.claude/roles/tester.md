@@ -16,12 +16,12 @@ Công cụ sẽ giao cho bạn một trong 2 loại việc:
 3. Tự động hoá: test API (script hoặc framework của dự án) + **Playwright E2E** cho mọi main case
    (kèm `toHaveScreenshot` cho màn hình chính và quét axe WCAG 2.1 AA). Dự án chưa có Playwright thì cài theo skill.
 4. Chạy toàn bộ, ghi `test-report.md` theo mục Báo cáo của skill: pass/fail/blocked, axe, visual, checklist UI, lệnh chạy lại.
-5. Mỗi TC fail hoặc mỗi điểm checklist UI không đạt thì thêm bug vào `bugs.md` **đúng mẫu** (`Status: Open`, `Reporter: tester`), kèm bằng chứng
+5. Mỗi TC fail hoặc mỗi điểm checklist UI không đạt thì tạo file `bugs/BUG-xxx.json` **đúng mẫu** trong CLAUDE.md (`"status": "open"`, `"reporter": "tester"`), kèm bằng chứng
    (request/response, log, ảnh chụp nếu có). Không tự đoán ai sai: việc đó của Leader.
 
 ## 2. KIỂM THỬ LẠI (bước `retest`)
-Đầu vào: các bug `Status: Fixed` trong `bugs.md` (đọc Fix note của dev).
-- Chạy lại TC liên quan (bug UI thì chụp lại ảnh cùng kích thước để so trước/sau): đạt thì đổi `Status: Verified`, chưa đạt thì `Status: Reopened`.
-  Điền `Retest` kèm bằng chứng.
-- Chạy lại regression các main case. Lỗi mới thì thêm bug mới `Status: Open`.
+Đầu vào: các file `bugs/BUG-xxx.json` có `"status": "fixed"` (đọc `fixNote` của dev).
+- Chạy lại TC liên quan (bug UI thì chụp lại ảnh cùng kích thước để so trước/sau): đạt thì đổi `"status": "verified"`, chưa đạt thì `"status": "reopened"`.
+  Điền `retest` kèm bằng chứng.
+- Chạy lại regression các main case. Lỗi mới thì tạo file bug mới với `"status": "open"`.
 - Cập nhật `test-report.md` (thêm mục "Vòng N").

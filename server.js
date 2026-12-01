@@ -14,6 +14,8 @@ const ROOT = __dirname;
 loadEnv(path.join(ROOT, '.env'));
 const auth = require('./auth')({ dataDir: path.join(ROOT, 'data') });
 const tokens = require('./tokens')({ dataDir: path.join(ROOT, 'data') });
+const router = require('./router');
+const syncTemplate = require('./template-sync');
 
 const PORT = Number(process.env.PORT) || 3000;
 const WORKSPACE = path.resolve(process.env.WORKSPACE || path.join(ROOT, 'workspace'));
@@ -22,7 +24,13 @@ const pipeline = require('./pipeline')({
   workspace: WORKSPACE, templateDir: path.join(ROOT, 'template'),
   maxRounds: Math.max(1, Number(process.env.MAX_FIX_ROUNDS) || 3),
   deploy: (process.env.DOCKER_DEPLOY || 'on').toLowerCase() !== 'off',
+  gate: ['strict', 'warn', 'off'].includes(String(process.env.QUALITY_GATE).toLowerCase()) ? String(process.env.QUALITY_GATE).toLowerCase() : 'strict',
+  gateRetries: Math.max(0, Number(process.env.GATE_RETRIES ?? 1) || 0),
+  gateTimeoutMin: Math.max(1, Number(process.env.GATE_TIMEOUT_MIN) || 10),
 });
+const ROUTER = (process.env.REQUEST_ROUTER || 'on').toLowerCase() !== 'off';
+const GUARD = (process.env.AGENT_GUARD || 'on').toLowerCase() !== 'off';
+const GIT_CHECKPOINT = (process.env.GIT_CHECKPOINT || 'on').toLowerCase() !== 'off';
 const DOCKER_BIN = process.env.DOCKER_BIN || 'docker';
 const IS_WIN = process.platform === 'win32';
 const LOGS = path.join(ROOT, 'logs');
@@ -75,8 +83,54 @@ function ensureWorkspace() {
   if (fs.existsSync(md) && fs.readFileSync(md, 'utf8').includes('Vai trò: AGENT LEADER')) {
     fs.renameSync(md, path.join(WORKSPACE, `CLAUDE.old-${stamp()}.md`));
   }
-  copyDirNoOverwrite(path.join(ROOT, 'template'), WORKSPACE);
+  // Đồng bộ template: file chưa bị sửa tay được cập nhật, file người dùng đã sửa được giữ nguyên
+  try {
+    const r = syncTemplate(path.join(ROOT, 'template'), WORKSPACE, { stamp: stamp() });
+    if (r.added.length || r.updated.length || r.kept.length) {
+      console.log(`  [template] thêm ${r.added.length}, cập nhật ${r.updated.length}${r.backedUp.length ? ` (bản cũ ở .claude/_template-backup/)` : ''}` +
+        (r.kept.length ? `, giữ bản bạn đã sửa ${r.kept.length} file (bản mới ở .claude/_template-updates/): ${r.kept.join(', ')}` : ''));
+    }
+  } catch (e) {
+    console.log('  [template] Không đồng bộ được, chép file còn thiếu: ' + e.message);
+    copyDirNoOverwrite(path.join(ROOT, 'template'), WORKSPACE);
+  }
   ensureMcp();
+}
+
+// ---------- checkpoint: kho git RIÊNG (.aidt-git) trong WORKSPACE, không đụng git của dự án ----------
+// Xem lại:  git --git-dir=.aidt-git --work-tree=. log --oneline
+// Quay lại: git --git-dir=.aidt-git --work-tree=. checkout <commit> -- <file hoặc thư mục>
+let gitMissing = false;
+function checkpoint(label) {
+  if (!GIT_CHECKPOINT || gitMissing) return null;
+  const gitDir = path.join(WORKSPACE, '.aidt-git');
+  const git = (...a) => spawnSync('git', [`--git-dir=${gitDir}`, `--work-tree=${WORKSPACE}`, ...a], { cwd: WORKSPACE, encoding: 'utf8', windowsHide: true, timeout: 120000 });
+  try {
+    if (!fs.existsSync(gitDir)) {
+      const r = spawnSync('git', ['init', '--bare', '-q', gitDir], { encoding: 'utf8', windowsHide: true });
+      if (r.error) { gitMissing = true; console.log('  [checkpoint] Không có git, bỏ qua checkpoint. Cài Git for Windows: https://git-scm.com/download/win'); return null; }
+      git('config', 'core.bare', 'false');
+      git('config', 'core.autocrlf', 'false');
+      git('config', 'user.name', 'AI Dev Team');
+      git('config', 'user.email', 'checkpoint@ai-dev-team.local');
+      fs.mkdirSync(path.join(gitDir, 'info'), { recursive: true });
+      fs.writeFileSync(path.join(gitDir, 'info', 'exclude'),
+        ['.aidt-git/', '.git/', 'node_modules/', 'dist/', 'build/', 'coverage/', '.next/', 'target/', 'vendor/',
+         '*.db-shm', '*.db-wal', 'playwright-report/', 'test-results/', '.claude/settings.local.json', ''].join('\n'));
+      // Dự án đã có git riêng: ẩn .aidt-git khỏi git đó (chỉ trên máy này, không sửa .gitignore của bạn)
+      const ownExclude = path.join(WORKSPACE, '.git', 'info', 'exclude');
+      if (fs.existsSync(path.join(WORKSPACE, '.git')) && !fs.statSync(path.join(WORKSPACE, '.git')).isFile()) {
+        try {
+          const cur = fs.existsSync(ownExclude) ? fs.readFileSync(ownExclude, 'utf8') : '';
+          if (!cur.includes('.aidt-git')) { fs.mkdirSync(path.dirname(ownExclude), { recursive: true }); fs.appendFileSync(ownExclude, '\n.aidt-git/\n'); }
+        } catch {}
+      }
+    }
+    git('add', '-A');
+    if (!git('status', '--porcelain').stdout.trim()) return null;
+    const r = git('commit', '-q', '--no-verify', '-m', `[aidt] ${label}`);
+    return r.status === 0 ? git('rev-parse', '--short', 'HEAD').stdout.trim() : null;
+  } catch { return null; }
 }
 
 // Playwright MCP (Microsoft) cho Tester/Frontend: tự mở trình duyệt, xem và chụp giao diện.
@@ -126,7 +180,7 @@ const DENY = [
   'Bash(shutdown:*)', 'Bash(reboot:*)', 'Bash(format:*)', 'Bash(del /s:*)', 'Bash(rd /s:*)',
 ];
 
-function writePermissions(dir) {
+function writePermissions(dir, { allowDirs = [] } = {}) {
   const file = path.join(dir, '.claude', 'settings.local.json');
   let cfg = {};
   try { cfg = JSON.parse(fs.readFileSync(file, 'utf8')); } catch {}
@@ -135,6 +189,20 @@ function writePermissions(dir) {
     allow: PERMISSION_LEVEL === 'safe' ? [...BASE_TOOLS, ...mcp, ...SAFE_BASH] : [...BASE_TOOLS, ...mcp, 'Bash'],
     deny: DENY,
   };
+  // Lớp chặn thứ hai (guard.js, hook PreToolUse): đọc nội dung lệnh thật, chặn lệnh nguy hiểm và ghi/xoá ngoài thư mục được phép.
+  // Giữ nguyên các hook khác của người dùng; chỉ thay hook guard của công cụ.
+  cfg.hooks = cfg.hooks || {};
+  const others = (cfg.hooks.PreToolUse || []).filter(h => !JSON.stringify(h).includes('guard.js'));
+  if (GUARD) {
+    const qa = a => `"${String(a).replace(/\\/g, '/')}"`; // dấu / để hook chạy đúng cả qua Git Bash trên Windows
+    const command = [qa(process.execPath), qa(path.join(ROOT, 'guard.js')), '--root', qa(dir), '--protect', qa(ROOT),
+      ...allowDirs.flatMap(d => ['--allow', qa(d)])].join(' ');
+    cfg.hooks.PreToolUse = [...others, { matcher: 'Bash|Write|Edit|MultiEdit|NotebookEdit', hooks: [{ type: 'command', command, timeout: 15 }] }];
+  } else {
+    cfg.hooks.PreToolUse = others;
+  }
+  if (!cfg.hooks.PreToolUse.length) delete cfg.hooks.PreToolUse;
+  if (!Object.keys(cfg.hooks).length) delete cfg.hooks;
   // Chạy tự động nên không có ai bấm "trust" MCP của dự án → bật sẵn các MCP server trong .mcp.json
   if (PLAYWRIGHT_MCP) cfg.enableAllProjectMcpServers = true;
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -288,7 +356,30 @@ function startJob(res, { kind, user, run, onFinish, afterEnd }) {
     child.on('close', code => { job.children.delete(child); resolve({ code, stopped: job.stopped }); });
   });
 
-  const ctx = { send, runAgent, runCmd, user, stopped: () => job.stopped };
+  // Chạy lệnh kiểm tra (quality gate: npm test, npm run build...) và gom output; Dừng sẽ huỷ được
+  const exec = (command, { cwd = WORKSPACE, timeoutMs = 600000, env = {} } = {}) => new Promise(resolve => {
+    if (job.stopped) return resolve({ code: null, stopped: true, out: '' });
+    let child, out = '', timedOut = false;
+    try { child = spawn(command, { cwd, env: { ...process.env, ...env }, shell: true, windowsHide: true }); }
+    catch (e) { return resolve({ code: -1, out: e.message }); }
+    job.children.add(child);
+    const add = d => { out += d; if (out.length > 200000) out = out.slice(-100000); };
+    child.stdout.on('data', add);
+    child.stderr.on('data', add);
+    const timer = setTimeout(() => {
+      timedOut = true;
+      if (IS_WIN) execFile('taskkill', ['/pid', String(child.pid), '/T', '/F'], () => {}); else child.kill('SIGTERM');
+    }, timeoutMs);
+    child.on('error', e => { out += `\n${e.message}`; });
+    child.on('close', code => { clearTimeout(timer); job.children.delete(child); resolve({ code: timedOut ? -1 : code, out, timedOut, stopped: job.stopped }); });
+  });
+  const ckpt = label => {
+    const id = checkpoint(label);
+    if (id) send({ type: 'checkpoint', id, label });
+    return id;
+  };
+
+  const ctx = { send, runAgent, runCmd, exec, checkpoint: ckpt, user, stopped: () => job.stopped };
   (async () => {
     try {
       await run(ctx);
@@ -323,8 +414,17 @@ function stopJob(job) {
 
 // ---------- đội agent ----------
 function runTeam(res, body, user) {
-  const mode = ['feature', 'resume', 'docker'].includes(body.mode) ? body.mode : 'chat';
-  const message = String(body.message || '').trim();
+  let mode = ['feature', 'resume', 'docker'].includes(body.mode) ? body.mode : 'chat';
+  let message = String(body.message || '').trim();
+  // Phân loại trước khi chạy cả đội: câu hỏi / việc vận hành / sửa nhỏ → Trợ lý, đỡ tốn 8 bước quy trình.
+  // "/team ..." hoặc body.force = ép chạy cả đội.
+  let routed = null;
+  if (mode === 'feature' || (mode === 'chat' && /^\/(team|feature|doi|ca-doi)\b/i.test(message))) {
+    const c = router.classify(message);
+    message = router.stripForce(message) || message;
+    if (c.forced || body.force) mode = 'feature';
+    else if (mode === 'feature' && ROUTER && c.kind !== 'feature') { mode = 'chat'; routed = { ...c, message }; }
+  }
   if (!['resume', 'docker'].includes(mode) && !message) return json(res, 400, { error: 'Bạn chưa nhập yêu cầu.' });
   if (current) return json(res, 409, { error: 'Đang có việc chạy. Hãy đợi xong hoặc bấm Dừng.' });
   if (!tokens.hasAny()) {
@@ -354,6 +454,8 @@ function runTeam(res, body, user) {
   startJob(res, {
     kind: 'run', user,
     run: async ctx => {
+      if (routed) ctx.send({ type: 'routed', kind: routed.kind, reason: routed.reason, message: routed.message });
+      ctx.checkpoint(`trước Trợ lý: ${message.slice(0, 60)}`);
       const r = await ctx.runAgent({ agent: 'assistant', prompt: message, sessionId: body.sessionId });
       if (r.sessionId) ctx.send({ type: 'chat_session', sessionId: r.sessionId });
     },
@@ -361,7 +463,8 @@ function runTeam(res, body, user) {
 }
 
 // ---------- Tool Doctor ----------
-const BACKUP_ITEMS = ['server.js', 'launcher.js', 'auth.js', 'pipeline.js', 'tokens.js', 'start.cmd', 'CLAUDE.md', 'public', 'template', '.claude/agents'];
+const TOOL_JS = ['server.js', 'launcher.js', 'auth.js', 'pipeline.js', 'tokens.js', 'bugs.js', 'guard.js', 'router.js', 'template-sync.js'];
+const BACKUP_ITEMS = [...TOOL_JS, 'start.cmd', 'CLAUDE.md', 'public', 'template', '.claude/agents'].filter((x, i, a) => a.indexOf(x) === i);
 const WATCH_SKIP = new Set(['node_modules', 'logs', 'backups', 'workspace', '.env', '.git', 'vendor', 'data']);
 
 function makeBackup() {
@@ -420,7 +523,7 @@ function runDoctor(res, body, user) {
     }
     autoFixTimes.push(now);
   }
-  writePermissions(ROOT);
+  writePermissions(ROOT, { allowDirs: [WORKSPACE] });
   const backupDir = makeBackup();
   const before = snapshot();
   let restart = false;
@@ -433,7 +536,7 @@ function runDoctor(res, body, user) {
       const out = [];
       const changed = diffSnap(before, snapshot());
       if (changed.length) out.push({ type: 'doctor_changes', files: changed, backup: rel(backupDir) });
-      const jsChanged = changed.filter(f => ['server.js', 'launcher.js', 'auth.js', 'pipeline.js', 'tokens.js'].includes(f));
+      const jsChanged = changed.filter(f => TOOL_JS.includes(f));
       for (const f of jsChanged) {
         const r = spawnSync(process.execPath, ['--check', path.join(ROOT, f)]);
         if (r.status !== 0) {
@@ -637,6 +740,7 @@ const server = http.createServer(async (req, res) => {
       const st = pipeline.latest();
       return json(res, 200, st ? { slug: st.slug, task: st.task, status: st.status, stage: st.stage, round: st.round, error: st.error || null, updatedAt: st.updatedAt } : {});
     }
+    if (req.method === 'GET' && url.pathname === '/api/pipeline/list') return json(res, 200, { features: pipeline.list() });
     if (req.method === 'GET' && url.pathname === '/api/files') { ensureWorkspace(); return json(res, 200, { files: listTree(WORKSPACE) }); }
     if (req.method === 'GET' && url.pathname === '/api/file') {
       const p = safePath(url.searchParams.get('p'));
@@ -656,14 +760,37 @@ process.on('uncaughtException', e => {
 });
 
 ensureWorkspace();
+// Cổng bận: nếu là chính AI Dev Team đang chạy → báo rồi thoát; nếu là tiến trình cũ chưa nhả cổng
+// (vừa khởi động lại sau khi Tool Doctor sửa) → thử lại vài lần thay vì thoát luôn; app khác chiếm cổng → báo rõ.
+let listenTries = 0;
+function probeOwnApp(cb) {
+  const r = http.get({ host: '127.0.0.1', port: PORT, path: '/login', timeout: 3000 }, res => {
+    let b = '';
+    res.on('data', d => { b += d; });
+    res.on('end', () => cb(/AI Dev Team/i.test(b)));
+  });
+  r.on('timeout', () => r.destroy());
+  r.on('error', () => cb(false));
+}
 server.on('error', e => {
-  if (e.code === 'EADDRINUSE') {
-    console.log('');
-    console.log(`  AI Dev Team đã đang chạy ở cổng ${PORT} (có thể đã tự khởi động cùng Windows).`);
-    console.log(`  Mở trình duyệt vào http://localhost:${PORT} để dùng. Cửa sổ này có thể đóng.`);
-    process.exit(0);
+  if (e.code !== 'EADDRINUSE') throw e;
+  if (++listenTries <= 10) {
+    if (listenTries === 1) console.log(`  Cổng ${PORT} đang bận, kiểm tra lại...`);
+    return setTimeout(() => {
+      probeOwnApp(own => {
+        if (own && listenTries >= 3) {
+          console.log('');
+          console.log(`  AI Dev Team đã đang chạy ở cổng ${PORT} (có thể đã tự khởi động cùng Windows).`);
+          console.log(`  Mở trình duyệt vào http://localhost:${PORT} để dùng. Cửa sổ này có thể đóng.`);
+          return process.exit(0);
+        }
+        server.listen(PORT, '127.0.0.1');
+      });
+    }, 1000);
   }
-  throw e;
+  console.log('');
+  console.log(`  Cổng ${PORT} đang bị một chương trình khác dùng. Đổi PORT trong .env (vd PORT=3100) rồi chạy lại start.cmd.`);
+  process.exit(0);
 });
 server.listen(PORT, '127.0.0.1', () => {
   console.log('');

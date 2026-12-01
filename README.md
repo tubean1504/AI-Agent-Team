@@ -53,10 +53,10 @@ Mỗi thành viên chạy trong **một session Claude riêng**. Họ không nó
 |---|---|---|---|
 | 1. Phân tích | BA | task.md | spec.md |
 | 2. Thiết kế | Leader (skill *system-design*, *database-design*) | spec.md | system-design.md, db-design.md, api-contract.md, plan.md |
-| 3. Xây dựng (song song) | Backend ‖ Frontend | thiết kế + plan | code, handoff-backend.md / handoff-frontend.md |
-| 4. Ghép UI + API | Frontend | handoff-backend.md | bugs.md (nếu lỗi) |
-| 5. Kiểm thử | Tester | spec, contract, handoff | testcases.md, test-report.md, bugs.md |
-| 6. Vòng sửa lỗi (tối đa `MAX_FIX_ROUNDS`) | Leader → Backend/Frontend → Tester | bugs.md | Leader: root cause + assign (triage-round-N.md) · Dev: sửa (Fixed) · Tester: Verified/Reopened |
+| 3. Xây dựng (song song) | Backend ‖ Frontend | thiết kế + plan | code, handoff-backend.md / handoff-frontend.md (+ công cụ tự chạy test/build) |
+| 4. Ghép UI + API | Frontend | handoff-backend.md | bugs/BUG-xxx.json (nếu lỗi) |
+| 5. Kiểm thử | Tester | spec, contract, handoff | testcases.md, test-report.md, bugs/BUG-xxx.json |
+| 6. Vòng sửa lỗi (tối đa `MAX_FIX_ROUNDS`) | Leader → Backend/Frontend → Tester | bugs/*.json | Leader: root cause + assign (triage-round-N.md) · Dev: sửa (Fixed) · Tester: Verified/Reopened |
 | 7. Docker | DevOps | thiết kế, handoff, code | docker-compose.yml, Dockerfile, DEPLOY.md, deploy-report.md |
 | 8. Tổng kết | Leader | tất cả | summary.md |
 
@@ -66,6 +66,43 @@ Mỗi thành viên chạy trong **một session Claude riêng**. Họ không nó
 - Vai trò của từng người nằm ở `<WORKSPACE>\.claude\roles\*.md`, skill của Leader ở `<WORKSPACE>\.claude\skills\`.
   Bạn có thể sửa các file này để điều chỉnh cách làm việc.
 - Model riêng cho từng người: điền `MODEL_LEADER=opus`, `MODEL_BACKEND=sonnet`... trong `.env`.
+
+## Phân loại yêu cầu (đỡ tốn token)
+- Ở chế độ 🧩 Làm tính năng mới, app tự nhận diện trước khi chạy cả đội: **câu hỏi** ("bạn code backend chưa?"),
+  **việc vận hành** ("chạy lại project"), **sửa nhỏ** ("đổi màu nút") sẽ được Trợ lý làm trực tiếp, không chạy 8 bước.
+- Muốn ép chạy cả đội: bấm **🧩 Vẫn chạy cả đội** dưới thông báo, hoặc gõ `/team` ở đầu tin nhắn. Tắt nhận diện: `REQUEST_ROUTER=off`.
+
+## Kiểm tra tự động sau mỗi bước (quality gate)
+- Sau khi Backend/Frontend build, ghép API hoặc sửa bug, app **tự chạy `npm test`** (frontend thêm `npm run build`).
+  Không pass thì trả lại đúng người đó kèm log lỗi để sửa (`GATE_RETRIES`, mặc định 1 lần), vẫn không pass thì quy trình dừng,
+  sửa xong bấm **▶ Tiếp tục quy trình**. Kết quả ghi ở `gate-report.md`.
+- Cũng kiểm tra: đủ tài liệu, tài liệu không rỗng, file bug đúng định dạng.
+- Dự án không dùng npm: khai báo lệnh trong `<WORKSPACE>\.aidt\gates.json`, ví dụ
+  `{ "backend": ["mvn -q test"], "frontend": ["npm test", "npm run build"] }`.
+- `QUALITY_GATE=strict` (mặc định) · `warn` (chỉ cảnh báo, vẫn đi tiếp) · `off`.
+
+## Bug dạng JSON
+- Mỗi bug là một file `docs\features\<tên>\bugs\BUG-001.json`: các agent không ghi đè lẫn nhau, công cụ đọc chính xác.
+- `bugs.md` được app **tự sinh** để bạn đọc. Bug cũ trong `bugs.md` viết tay được chuyển sang JSON tự động (bản gốc: `bugs.legacy.md`).
+- Trạng thái: open → assigned → fixed → verified (reopened nếu chưa đạt; wontfix nếu Leader chấp nhận không sửa).
+
+## An toàn: guard + checkpoint
+- **Guard** (`guard.js`) chạy trước mỗi lệnh/lần ghi file của agent: chặn `git push`, `reset --hard`, cài gói global,
+  `curl | sh`, tắt máy, sửa registry..., và mọi thao tác **ghi/xoá ngoài thư mục dự án** (kể cả kiểu `cd .. && rm -rf`).
+  Agent bị chặn sẽ thấy lý do và tự làm cách khác. Tắt (không khuyến khích): `AGENT_GUARD=off`.
+- **Checkpoint**: trước mỗi bước app lưu một bản chụp code vào kho git riêng `<WORKSPACE>\.aidt-git`
+  (không đụng git của dự án bạn). Cần cài Git. Xem / lấy lại:
+  ```
+  git --git-dir=.aidt-git --work-tree=. log --oneline
+  git --git-dir=.aidt-git --work-tree=. checkout <mã> -- backend/src
+  ```
+  Tắt: `GIT_CHECKPOINT=off`.
+
+## Cập nhật bộ agent (template)
+- Khi khởi động, app đồng bộ `template\` vào `<WORKSPACE>\.claude\` và `CLAUDE.md`:
+  file bạn **chưa sửa** được cập nhật bản mới; file bạn **đã tự sửa** được giữ nguyên, bản mới đặt ở
+  `<WORKSPACE>\.claude\_template-updates\` để bạn tự so sánh. Lần đầu nâng cấp, bản cũ được sao lưu ở `.claude\_template-backup\`.
+- Vai trò chỉ nằm ở `.claude\roles\*.md`. Các file `.claude\agents\*.md` chỉ trỏ tới roles (dùng khi gọi subagent tay).
 
 ## Nhiều Claude token (tự chuyển khi hỏng)
 - Super Admin: menu tên mình → **🔑 Claude token**. Thêm nhiều token (mỗi tài khoản Claude: `claude setup-token`).
@@ -118,8 +155,12 @@ Mỗi thành viên chạy trong **một session Claude riêng**. Họ không nó
 start.cmd              khởi động (node launcher.js)
 autostart-on/off.cmd   bật/tắt tự khởi động cùng Windows
 launcher.js            giữ server luôn chạy, khởi động lại sau khi sửa
-server.js              máy chủ, chạy các session Claude, Tool Doctor
-pipeline.js            điều phối quy trình đội agent (session riêng, vòng sửa lỗi)
+server.js              máy chủ, chạy các session Claude, Tool Doctor, checkpoint
+pipeline.js            điều phối quy trình đội agent (session riêng, kiểm tra tự động, vòng sửa lỗi)
+bugs.js                bug dạng JSON (bugs/*.json → bugs.md)
+router.js              phân loại yêu cầu trước khi chạy cả đội
+guard.js               chặn lệnh nguy hiểm / ghi ngoài thư mục dự án
+template-sync.js       đồng bộ template vào WORKSPACE, giữ file bạn đã sửa
 auth.js                đăng nhập, phiên, passkey, quản lý user
 tokens.js              nhiều Claude token, mã hoá, tự chuyển khi hỏng
 public/                index.html (chat), login.html, passkey.js, vendor/ (Tailwind)

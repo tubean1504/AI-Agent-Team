@@ -6,3 +6,8 @@ logs/
 dist/
 build/
 .claude/settings.local.json
+
+# AI Dev Team (checkpoint, cập nhật template)
+.aidt-git/
+.claude/_template-backup/
+.claude/_template-updates/

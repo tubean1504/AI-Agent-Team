@@ -581,6 +581,21 @@ function handle(ev) {
     case 'chat_session':
       st.sessionId = ev.sessionId;
       break;
+    case 'routed': {
+      const KIND = { question: 'câu hỏi', ops: 'việc vận hành', small: 'sửa nhỏ' };
+      st.pipelineActive = false; st.steps = {}; renderPipeline();
+      st.routedText = ev.message;
+      addNotice(`🧭 Nhận diện là <b>${esc(KIND[ev.kind] || ev.kind)}</b>: ${esc(ev.reason)} Trợ lý xử lý trực tiếp, không chạy cả quy trình 8 bước.
+        <br><button class="btn-force mt-2 text-sm px-3 py-1 rounded-full border border-indigo-400 text-indigo-700 hover:bg-indigo-50">🧩 Vẫn chạy cả đội cho yêu cầu này</button>
+        <span class="text-xs text-slate-500"> (hoặc gõ <code>/team</code> ở đầu tin nhắn)</span>`, 'ok');
+      break;
+    }
+    case 'gate_retry':
+      addActivity(who, `🚦 Kiểm tra tự động chưa đạt, trả lại cho ${AGENTS[ev.agent]?.label || ev.agent} sửa (lần ${ev.attempt}/${ev.max}): ${ev.problems.join(' · ')}`, 'error');
+      break;
+    case 'checkpoint':
+      addActivity(who, `💾 Checkpoint ${ev.id}: ${ev.label}`);
+      break;
     case 'docker_log':
       addActivity(who, ev.text, ev.error ? 'error' : 'normal');
       break;
@@ -1055,6 +1070,14 @@ document.addEventListener('click', e => {
     document.querySelectorAll('.btn-resume').forEach(x => x.remove());
     hideEmpty();
     runJob('run', '/api/run', { mode: 'resume', slug: br.dataset.slug });
+    return;
+  }
+  const bf = e.target.closest('.btn-force');
+  if (bf) {
+    if (st.busy) return alert('Đang có việc chạy. Hãy đợi xong hoặc bấm Dừng.');
+    document.querySelectorAll('.btn-force').forEach(x => x.remove());
+    st.steps = {}; st.stageTitle = {}; st.round = 0; renderPipeline();
+    runJob('run', '/api/run', { message: st.routedText, mode: 'feature', force: true });
     return;
   }
   const bd = e.target.closest('.btn-doctor');

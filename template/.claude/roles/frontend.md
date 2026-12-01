@@ -26,12 +26,12 @@ Công cụ sẽ giao cho bạn một trong 3 loại việc:
 ## 2. TÍCH HỢP (bước `integrate`)
 Đầu vào: `handoff-backend.md`.
 - Tắt mock, gọi API thật, chạy thử từng main case.
-- Lỗi phía frontend thì tự sửa. Lỗi nghi do backend hoặc lệch contract thì ghi vào `bugs.md` đúng mẫu
-  (`Status: Open`, `Reporter: frontend`, kèm request/response). Không sửa code backend.
+- Lỗi phía frontend thì tự sửa. Lỗi nghi do backend hoặc lệch contract thì tạo file `bugs/BUG-xxx.json` đúng mẫu trong CLAUDE.md
+  (`"status": "open"`, `"reporter": "frontend"`, kèm request/response). Không sửa code backend.
 - Cập nhật `handoff-frontend.md`.
 
 ## 3. SỬA BUG (bước `fix`)
-Đầu vào: các bug trong `bugs.md` có `Status: Assigned` và `Assignee: frontend`.
-- Đọc `Root cause` và `Fix guidance`. Tái hiện, sửa, thêm test.
-- Điền `Fix note`, đổi `Status: Fixed`, chạy lại test frontend.
+Đầu vào: các file `bugs/BUG-xxx.json` có `"status": "assigned"` và `"assignee": "frontend"`.
+- Đọc `rootCause` và `fixGuidance`. Tái hiện, sửa, thêm test.
+- Điền `fixNote`, đổi `"status": "fixed"`, chạy lại test frontend (`npm test` và `npm run build` phải pass: công cụ sẽ tự kiểm tra).
 - Không sửa bug của backend, không sửa code backend.

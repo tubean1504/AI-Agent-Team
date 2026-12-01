@@ -4,30 +4,40 @@
 //  → Frontend (tích hợp) → Tester (test) → [Leader triage → Dev fix → Tester retest] × MAX_ROUNDS
 //  → DevOps (Docker: mysql + backend + frontend, chạy thử) → Leader (summary)
 //
+// Sau mỗi bước công cụ TỰ KIỂM TRA (verify): đủ tài liệu, tài liệu không rỗng, file bug đúng định dạng,
+// và chạy test/build thật (quality gate). Chưa đạt → trả lại cho chính agent đó sửa (tối đa GATE_RETRIES lần).
+// Trước mỗi bước lưu checkpoint (kho git riêng .aidt-git) để có thể quay lại.
 // Trạng thái lưu ở docs/features/<slug>/pipeline.json để dừng/tiếp tục được bất cứ lúc nào.
 'use strict';
 
 const fs = require('fs');
 const path = require('path');
+const bugsOf = require('./bugs');
 
 const STAGES = ['ba', 'design', 'build', 'integrate', 'test', 'fixloop', 'deploy', 'summary'];
 const LABEL = { ba: 'BA', leader: 'Leader', backend: 'Backend', frontend: 'Frontend', tester: 'Tester', devops: 'DevOps' };
 const OPEN = new Set(['open', 'reopened']);
+const PENDING = new Set(['open', 'reopened', 'assigned', 'fixed']);
+const MIN_DOC_BYTES = 80;
 
 class StageError extends Error {}
 
 function slugify(text) {
   const base = String(text)
-    .normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D')
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D')
     .toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40).replace(/-+$/, '');
   return `${new Date().toISOString().slice(0, 10)}-${base || 'feature'}`;
 }
 
-module.exports = function createPipeline({ workspace, templateDir, maxRounds = 3, deploy = true }) {
+module.exports = function createPipeline({
+  workspace, templateDir, maxRounds = 3, deploy = true,
+  gate = 'strict', gateRetries = 1, gateTimeoutMin = 10,
+}) {
   const featuresDir = path.join(workspace, 'docs', 'features');
   const dirOf = slug => path.join(featuresDir, slug);
   const relDir = slug => `docs/features/${slug}`;
   const statePath = slug => path.join(dirOf(slug), 'pipeline.json');
+  const bugs = slug => bugsOf(dirOf(slug));
 
   function roleText(agent) {
     for (const base of [path.join(workspace, '.claude', 'roles'), path.join(templateDir, '.claude', 'roles')]) {
@@ -47,11 +57,23 @@ module.exports = function createPipeline({ workspace, templateDir, maxRounds = 3
     try { return JSON.parse(fs.readFileSync(statePath(slug), 'utf8')); } catch { return null; }
   }
 
+  // Liệt kê mọi tính năng, kể cả thư mục cũ chưa có pipeline.json (đánh dấu legacy, không tiếp tục được)
+  function list() {
+    if (!fs.existsSync(featuresDir)) return [];
+    return fs.readdirSync(featuresDir, { withFileTypes: true }).filter(e => e.isDirectory()).map(e => {
+      const s = load(e.name);
+      if (s) return { slug: s.slug, task: s.task, status: s.status, stage: s.stage, updatedAt: s.updatedAt };
+      const t = path.join(featuresDir, e.name, 'task.md');
+      return { slug: e.name, task: fs.existsSync(t) ? fs.readFileSync(t, 'utf8').replace(/^#.*\n+/, '').split('\n')[0].slice(0, 200) : '', status: 'legacy', stage: null,
+        updatedAt: fs.statSync(path.join(featuresDir, e.name)).mtime.toISOString() };
+    }).sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
+  }
+
   function latest() {
-    if (!fs.existsSync(featuresDir)) return null;
     let best = null;
-    for (const d of fs.readdirSync(featuresDir)) {
-      const s = load(d);
+    for (const it of list()) {
+      if (it.status === 'legacy') continue;
+      const s = load(it.slug);
       if (s && (!best || s.updatedAt > best.updatedAt)) best = s;
     }
     return best;
@@ -71,27 +93,94 @@ module.exports = function createPipeline({ workspace, templateDir, maxRounds = 3
     return st;
   }
 
-  // ---------- đọc bugs.md ----------
-  function parseBugs(slug) {
-    const f = path.join(dirOf(slug), 'bugs.md');
-    if (!fs.existsSync(f)) return [];
-    const field = (block, name) => {
-      const m = block.match(new RegExp(`^\\s*[-*]\\s*\\**${name}\\**\\s*:\\s*\\**\\s*([^\\n*]+)`, 'mi'));
-      return m ? m[1].trim() : '';
-    };
-    return fs.readFileSync(f, 'utf8').split(/^#{2,3}\s+(?=BUG-)/m).slice(1).map(block => {
-      const id = (block.match(/^(BUG-\d+)/) || [])[1] || 'BUG-?';
-      const status = (field(block, 'Status').match(/[A-Za-z]+/) || ['open'])[0].toLowerCase();
-      const assignee = (field(block, 'Assignee').toLowerCase().match(/backend|frontend/) || [''])[0];
-      const title = block.split('\n')[0].replace(/^BUG-\d+\s*[:\-–]?\s*/, '').trim();
-      return { id, status, assignee, title };
-    });
-  }
+  // ---------- bug (bugs/*.json; bugs.md tự sinh) ----------
+  const parseBugs = slug => bugs(slug).list();
   const bugCount = slug => {
-    const bugs = parseBugs(slug);
-    const by = s => bugs.filter(b => s(b.status)).length;
-    return { total: bugs.length, open: by(s => OPEN.has(s) || s === 'assigned' || s === 'fixed'), verified: by(s => s === 'verified') };
+    const all = parseBugs(slug);
+    return {
+      total: all.length,
+      open: all.filter(b => PENDING.has(b.status)).length,
+      verified: all.filter(b => b.status === 'verified').length,
+      wontfix: all.filter(b => b.status === 'wontfix').length,
+    };
   };
+
+  // ---------- quality gate: lệnh kiểm tra thật cho backend/ và frontend/ ----------
+  function gateCommands(part) {
+    const custom = path.join(workspace, '.aidt', 'gates.json');
+    if (fs.existsSync(custom)) {
+      try {
+        const cfg = JSON.parse(fs.readFileSync(custom, 'utf8'));
+        if (Array.isArray(cfg[part])) return { dir: cfg.dirs?.[part] || part, cmds: cfg[part].map(String), source: '.aidt/gates.json' };
+      } catch (e) { return { dir: part, cmds: [], error: `.aidt/gates.json lỗi định dạng: ${e.message}` }; }
+    }
+    const pkgFile = path.join(workspace, part, 'package.json');
+    if (!fs.existsSync(pkgFile)) return { dir: part, cmds: [] };
+    let scripts = {};
+    try { scripts = JSON.parse(fs.readFileSync(pkgFile, 'utf8')).scripts || {}; } catch (e) { return { dir: part, cmds: [], error: `${part}/package.json lỗi định dạng: ${e.message}` }; }
+    const cmds = [];
+    if (scripts.test && !/no test specified/i.test(scripts.test)) cmds.push('npm test');
+    if (part === 'frontend' && scripts.build) cmds.push('npm run build');
+    return { dir: part, cmds, source: `${part}/package.json` };
+  }
+
+  async function runGates(ctx, st, parts) {
+    const problems = [], lines = [];
+    for (const part of parts) {
+      const g = gateCommands(part);
+      if (g.error) { problems.push(g.error); continue; }
+      if (!g.cmds.length) { lines.push(`- ${part}: không có lệnh test/build để chạy (bỏ qua)`); continue; }
+      const cwd = path.join(workspace, g.dir);
+      if (!fs.existsSync(cwd)) { lines.push(`- ${part}: chưa có thư mục ${g.dir}/ (bỏ qua)`); continue; }
+      if (!fs.existsSync(path.join(cwd, 'node_modules')) && fs.existsSync(path.join(cwd, 'package.json')) && g.cmds.some(c => c.startsWith('npm'))) {
+        ctx.send({ type: 'note', agent: part, text: `🚦 Cài thư viện cho ${g.dir}/ trước khi kiểm tra (npm install)…` });
+        await ctx.exec('npm install --no-audit --no-fund', { cwd, timeoutMs: gateTimeoutMin * 60e3 });
+      }
+      for (const cmd of g.cmds) {
+        ctx.send({ type: 'note', agent: part, text: `🚦 Kiểm tra tự động: \`${cmd}\` trong ${g.dir}/` });
+        const r = await ctx.exec(cmd, { cwd, timeoutMs: gateTimeoutMin * 60e3, env: { CI: 'true', FORCE_COLOR: '0' } });
+        if (r.stopped) throw new StageError('Đã dừng theo yêu cầu');
+        const ok = r.code === 0;
+        lines.push(`- ${ok ? '✅' : '❌'} \`${cmd}\` trong ${g.dir}/ → ${r.timedOut ? `quá ${gateTimeoutMin} phút` : `mã ${r.code}`}`);
+        ctx.send({ type: 'note', agent: part, tone: ok ? 'good' : 'error', text: `${ok ? '✅ Đạt' : '❌ Chưa đạt'}: \`${cmd}\` (${g.dir}/)` });
+        if (!ok) {
+          const tail = String(r.out || '').replace(/\x1b\[[0-9;]*m/g, '').slice(-3500);
+          problems.push(`Lệnh \`${cmd}\` trong \`${g.dir}/\` ${r.timedOut ? `chạy quá ${gateTimeoutMin} phút (script test có đang ở chế độ watch không?)` : `thất bại (mã ${r.code})`}.\nLog cuối:\n\`\`\`\n${tail}\n\`\`\``);
+          break;
+        }
+      }
+    }
+    const report = path.join(dirOf(st.slug), 'gate-report.md');
+    const head = fs.existsSync(report) ? '' : '# Kiểm tra tự động (quality gate)\n\nCông cụ tự chạy test/build sau mỗi bước. File này do công cụ ghi.\n';
+    fs.appendFileSync(report, `${head}\n## ${new Date().toLocaleString('vi-VN')}${st.round ? ` · vòng ${st.round}` : ''}\n${lines.join('\n')}\n`);
+    return problems;
+  }
+
+  // ---------- kiểm tra kết quả một bước ----------
+  async function verify(ctx, st, agent, key, expect, opts, startedAt) {
+    const problems = [];
+    for (const f of expect) {
+      const p = f.startsWith('@/') ? path.join(workspace, f.slice(2)) : path.join(dirOf(st.slug), f);
+      const name = f.startsWith('@/') ? f.slice(2) : f;
+      if (!fs.existsSync(p)) { problems.push(`Thiếu file \`${name}\``); continue; }
+      if (fs.statSync(p).size < MIN_DOC_BYTES) problems.push(`File \`${name}\` gần như trống (dưới ${MIN_DOC_BYTES} byte)`);
+    }
+    for (const f of opts.fresh || []) {
+      const p = path.join(dirOf(st.slug), f);
+      if (!fs.existsSync(p) || fs.statSync(p).mtimeMs < startedAt - 1000) problems.push(`Chưa cập nhật \`${f}\` trong bước này`);
+    }
+    const b = bugs(st.slug);
+    const { problems: bugProblems } = b.read();
+    problems.push(...bugProblems.map(p => `File bug sai định dạng: ${p}`));
+    b.render();
+    if (opts.gate?.length && gate !== 'off' && !problems.length) {
+      const gp = await runGates(ctx, st, opts.gate);
+      if (gp.length && gate === 'warn') {
+        ctx.send({ type: 'note', agent, tone: 'error', text: `⚠️ Kiểm tra tự động chưa đạt nhưng QUALITY_GATE=warn nên vẫn đi tiếp. Xem gate-report.md.` });
+      } else problems.push(...gp);
+    }
+    return problems;
+  }
 
   // ---------- chạy một bước cho một thành viên ----------
   function buildPrompt(st, agent, key, body) {
@@ -104,34 +193,44 @@ module.exports = function createPipeline({ workspace, templateDir, maxRounds = 3
       st.resumed ? '\n(TIẾP TỤC) Lần trước bước này bị gián đoạn. Kiểm tra những gì đã có rồi làm nốt, không làm lại từ đầu.\n' : '',
       body,
       '',
-      `Nhắc lại: bạn làm việc trong session riêng; chỉ làm phần việc của ${LABEL[agent]}; trao đổi với đồng đội qua tài liệu trong ${dir}/ (đúng tên file); không gọi subagent. Kết thúc bằng tóm tắt 3–6 dòng.`,
+      `Nhắc lại: bạn làm việc trong session riêng; chỉ làm phần việc của ${LABEL[agent]}; trao đổi với đồng đội qua tài liệu trong ${dir}/ (đúng tên file; bug là các file ${dir}/bugs/BUG-xxx.json theo mẫu trong CLAUDE.md, không sửa bugs.md); không gọi subagent. Công cụ sẽ tự kiểm tra kết quả (tài liệu, file bug, test/build) sau bước này. Kết thúc bằng tóm tắt 3–6 dòng.`,
     ].filter(Boolean).join('\n');
   }
 
-  async function runStage(ctx, st, agent, key, title, body, expect = []) {
+  async function runStage(ctx, st, agent, key, title, body, expect = [], opts = {}) {
     const doneKey = `${key}:${agent}:${st.round || 0}`;
-    if (st.completed[doneKey]) {
-      ctx.send({ type: 'stage', key, agent, status: 'skip', title, round: st.round });
-      return;
+    const finish = (status, extra = {}) => ctx.send({ type: 'stage', key, agent, status, title, round: st.round, dir: relDir(st.slug), ...extra });
+    if (st.completed[doneKey]) { finish('skip'); return; }
+    finish('run');
+    if (ctx.checkpoint) ctx.checkpoint(`trước ${key}/${agent}${st.round ? ` vòng ${st.round}` : ''} · ${st.slug}`);
+    const startedAt = Date.now();
+    let prompt = buildPrompt(st, agent, key, body);
+    for (let attempt = 0; ; attempt++) {
+      const r = await ctx.runAgent({ agent, sessionId: st.sessions[agent], prompt, extraArgs: ['--disallowedTools', 'Task'] });
+      if (r.sessionId) st.sessions[agent] = r.sessionId;
+      save(st);
+      if (r.stopped) { finish('error'); throw new StageError('Đã dừng theo yêu cầu'); }
+      if (!r.ok) { finish('error'); throw new StageError(`${LABEL[agent]} dừng giữa chừng ở bước "${title}"`); }
+      const problems = await verify(ctx, st, agent, key, expect, opts, startedAt);
+      if (!problems.length) break;
+      if (attempt >= gateRetries) {
+        finish('error', { missing: problems.map(p => p.split('\n')[0]) });
+        throw new StageError(`${LABEL[agent]} chưa đạt kiểm tra tự động ở bước "${title}": ${problems.map(p => p.split('\n')[0]).join(' · ')}`);
+      }
+      ctx.send({ type: 'gate_retry', agent, attempt: attempt + 1, max: gateRetries, problems: problems.map(p => p.split('\n')[0]) });
+      prompt = [
+        `# KIỂM TRA TỰ ĐỘNG CHƯA ĐẠT (bước "${key}", lần sửa ${attempt + 1}/${gateRetries})`,
+        `Vai trò: ${agent} · Thư mục tài liệu: ${relDir(st.slug)}/`,
+        'Công cụ vừa kiểm tra kết quả bước của bạn và thấy các vấn đề sau:',
+        ...problems.map(p => `- ${p}`),
+        '',
+        'Hãy sửa cho đạt (đọc log, tìm nguyên nhân, sửa code/tài liệu, tự chạy lại lệnh kiểm tra). Không đổi script test sang bỏ qua test hoặc xoá test để cho qua.',
+        'Kết thúc bằng tóm tắt 3–6 dòng.',
+      ].join('\n');
     }
-    ctx.send({ type: 'stage', key, agent, status: 'run', title, round: st.round });
-    const r = await ctx.runAgent({
-      agent, sessionId: st.sessions[agent],
-      prompt: buildPrompt(st, agent, key, body),
-      extraArgs: ['--disallowedTools', 'Task'],
-    });
-    if (r.sessionId) st.sessions[agent] = r.sessionId;
-    const missing = expect.filter(f => !fs.existsSync(f.startsWith('@/') ? path.join(workspace, f.slice(2)) : path.join(dirOf(st.slug), f)));
-    const ok = r.ok && !missing.length;
-    if (ok) st.completed[doneKey] = true;
+    st.completed[doneKey] = true;
     save(st);
-    ctx.send({ type: 'stage', key, agent, status: ok ? 'done' : 'error', title, round: st.round, missing, files: ok ? expect.filter(f => !f.startsWith('@/')) : [], rootFiles: ok ? expect.filter(f => f.startsWith('@/')).map(f => f.slice(2)) : [], dir: relDir(st.slug) });
-    if (r.stopped) throw new StageError('Đã dừng theo yêu cầu');
-    if (!ok) {
-      throw new StageError(missing.length
-        ? `${LABEL[agent]} chưa tạo đủ tài liệu: ${missing.join(', ')}`
-        : `${LABEL[agent]} dừng giữa chừng ở bước "${title}"`);
-    }
+    finish('done', { files: expect.filter(f => !f.startsWith('@/')), rootFiles: expect.filter(f => f.startsWith('@/')).map(f => f.slice(2)) });
   }
 
   async function parallel(tasks) {
@@ -139,6 +238,8 @@ module.exports = function createPipeline({ workspace, templateDir, maxRounds = 3
     const fail = res.find(r => r.status === 'rejected');
     if (fail) throw fail.reason;
   }
+
+  const BUG_HOW = (dir, who) => `Mỗi lỗi là một file mới \`${dir}/bugs/BUG-xxx.json\` (số tiếp theo sau các file đã có) đúng mẫu trong CLAUDE.md, \`"status": "open"\`, \`"reporter": "${who}"\`.`;
 
   // ---------- các bước ----------
   const STEP = {
@@ -149,34 +250,35 @@ module.exports = function createPipeline({ workspace, templateDir, maxRounds = 3
     },
     async design(ctx, st) {
       await runStage(ctx, st, 'leader', 'design', 'Thiết kế hệ thống, database, API, chia việc',
-        'Đọc spec.md, spec-diagram.md và codebase. Dùng skill `system-design`, `database-design`, `mermaid-diagrams` để viết: system-design.md, db-design.md, db-diagram.md (sơ đồ quan hệ database: ERD đầy đủ + giải thích quan hệ), api-contract.md, plan.md (chia việc Backend/Frontend theo nhóm tính năng).',
+        'Đọc spec.md, spec-diagram.md và codebase. Dùng skill `system-design`, `database-design`, `mermaid-diagrams` để viết: system-design.md, db-design.md, db-diagram.md (sơ đồ quan hệ database: ERD đầy đủ + giải thích quan hệ), api-contract.md, plan.md (chia việc Backend/Frontend theo nhóm tính năng). Trong plan.md ghi rõ lệnh test của mỗi phần (script `test` chạy một lần rồi thoát, công cụ sẽ tự chạy để kiểm tra).',
         ['system-design.md', 'db-design.md', 'db-diagram.md', 'api-contract.md', 'plan.md']);
     },
     async build(ctx, st) {
       await parallel([
         runStage(ctx, st, 'backend', 'build', 'Xây API + database + unit test',
-          'Đọc spec.md, system-design.md, db-design.md, api-contract.md và phần Backend trong plan.md. Xây backend + unit test, chạy test, viết handoff-backend.md.',
-          ['handoff-backend.md']),
+          'Đọc spec.md, system-design.md, db-design.md, api-contract.md và phần Backend trong plan.md. Xây backend + unit test, chạy test cho pass, viết handoff-backend.md.',
+          ['handoff-backend.md'], { gate: ['backend'] }),
         runStage(ctx, st, 'frontend', 'build', 'Xây giao diện (mock API) + unit test',
-          'Đọc spec.md, system-design.md, api-contract.md và phần Frontend trong plan.md. Xây giao diện dùng mock theo api-contract, unit test main case, viết handoff-frontend.md.',
-          ['handoff-frontend.md']),
+          'Đọc spec.md, system-design.md, api-contract.md và phần Frontend trong plan.md. Xây giao diện dùng mock theo api-contract, unit test main case, đảm bảo `npm test` và `npm run build` pass, viết handoff-frontend.md.',
+          ['handoff-frontend.md'], { gate: ['frontend'] }),
       ]);
     },
     async integrate(ctx, st) {
       await runStage(ctx, st, 'frontend', 'integrate', 'Ghép giao diện với API thật',
-        'Đọc handoff-backend.md. Tắt mock, gắn API thật, chạy thử từng main case. Lỗi frontend tự sửa; lỗi nghi do backend/contract ghi vào bugs.md đúng mẫu trong CLAUDE.md (Status: Open, Reporter: frontend). Cập nhật handoff-frontend.md.');
+        `Đọc handoff-backend.md. Tắt mock, gắn API thật, chạy thử từng main case. Lỗi frontend tự sửa; lỗi nghi do backend/contract thì báo bug. ${BUG_HOW(relDir(st.slug), 'frontend')} Cập nhật handoff-frontend.md (mục "Tích hợp").`,
+        ['handoff-frontend.md'], { fresh: ['handoff-frontend.md'], gate: ['frontend'] });
     },
     async test(ctx, st) {
       await runStage(ctx, st, 'tester', 'test', 'Viết test case + kiểm thử',
-        'Đọc spec.md, api-contract.md, handoff-backend.md, handoff-frontend.md. Viết testcases.md, chạy test, viết test-report.md. Mỗi lỗi thêm vào bugs.md đúng mẫu (Status: Open, Reporter: tester).',
+        `Đọc spec.md, api-contract.md, handoff-backend.md, handoff-frontend.md. Viết testcases.md, chạy test, viết test-report.md. ${BUG_HOW(relDir(st.slug), 'tester')}`,
         ['testcases.md', 'test-report.md']);
     },
     async fixloop(ctx, st) {
       for (;;) {
         if (st.fixStep === 'check') {
-          // Bug chưa xong: Open/Reopened (cần Leader phân tích), Assigned (chưa sửa), Fixed (chưa kiểm lại)
-          const bugs = parseBugs(st.slug);
-          const pending = bugs.filter(b => OPEN.has(b.status) || b.status === 'assigned' || b.status === 'fixed');
+          // Bug chưa xong: open/reopened (cần Leader phân tích), assigned (chưa sửa), fixed (chưa kiểm lại)
+          const all = parseBugs(st.slug);
+          const pending = all.filter(b => PENDING.has(b.status));
           if (!pending.length) {
             ctx.send({ type: 'note', agent: 'tester', tone: 'good', text: st.round ? 'Tất cả bug đã được xác nhận sửa xong 🎉' : 'Không phát hiện bug 🎉' });
             break;
@@ -186,16 +288,18 @@ module.exports = function createPipeline({ workspace, templateDir, maxRounds = 3
             break;
           }
           st.round++;
-          st.fixStep = bugs.some(b => OPEN.has(b.status)) ? 'triage'
-            : bugs.some(b => b.status === 'assigned') ? 'fix' : 'retest';
+          st.fixStep = all.some(b => OPEN.has(b.status)) ? 'triage'
+            : all.some(b => b.status === 'assigned') ? 'fix' : 'retest';
           save(st);
           ctx.send({ type: 'round', round: st.round, max: maxRounds, bugs: pending.map(b => `${b.id} ${b.title} [${b.status}]`) });
         }
         if (st.fixStep === 'triage') {
           const open = parseBugs(st.slug).filter(b => OPEN.has(b.status)).map(b => b.id);
           await runStage(ctx, st, 'leader', 'triage', `Phân tích root cause ${open.join(', ')}`,
-            `Phân tích các bug Open/Reopened trong bugs.md: ${open.join(', ')}. Với mỗi bug: tìm root cause có bằng chứng (đọc code, log, tái hiện nếu cần), điền Root cause, Assignee (backend hoặc frontend), Fix guidance, đổi Status: Assigned. Nếu cần đổi api-contract.md thì cập nhật và ghi rõ. Viết triage-round-${st.round}.md.`,
+            `Phân tích các bug open/reopened trong ${relDir(st.slug)}/bugs/: ${open.join(', ')}. Với mỗi bug: tìm root cause có bằng chứng (đọc code, log, tái hiện nếu cần), điền "rootCause", "assignee" (backend hoặc frontend), "fixGuidance", đổi "status": "assigned" (hoặc "wontfix" kèm lý do nếu chấp nhận không sửa). Nếu cần đổi api-contract.md thì cập nhật và ghi rõ. Viết triage-round-${st.round}.md.`,
             [`triage-round-${st.round}.md`]);
+          const still = parseBugs(st.slug).filter(b => OPEN.has(b.status)).map(b => b.id);
+          if (still.length) ctx.send({ type: 'note', agent: 'leader', tone: 'error', text: `Leader chưa xử lý: ${still.join(', ')} (vẫn open/reopened).` });
           st.fixStep = 'fix';
           save(st);
         }
@@ -204,22 +308,28 @@ module.exports = function createPipeline({ workspace, templateDir, maxRounds = 3
           for (const b of parseBugs(st.slug)) if (b.status === 'assigned' && groups[b.assignee]) groups[b.assignee].push(b.id);
           const tasks = Object.entries(groups).filter(([, ids]) => ids.length).map(([agent, ids]) =>
             runStage(ctx, st, agent, 'fix', `Sửa ${ids.join(', ')}`,
-              `Sửa các bug được Leader giao cho bạn trong bugs.md: ${ids.join(', ')} (Status: Assigned, Assignee: ${agent}). Đọc Root cause và Fix guidance; tái hiện, sửa, thêm test; điền Fix note và đổi Status: Fixed. Chạy lại test. Không sửa bug của người khác.`));
+              `Sửa các bug Leader giao cho bạn: ${ids.map(id => `${relDir(st.slug)}/bugs/${id}.json`).join(', ')} ("status": "assigned", "assignee": "${agent}"). Đọc rootCause và fixGuidance; tái hiện, sửa, thêm test; điền "fixNote" và đổi "status": "fixed". Chạy lại test. Không sửa bug của người khác.`,
+              [], { gate: [agent] }));
           if (!tasks.length) {
-            ctx.send({ type: 'note', agent: 'leader', tone: 'error', text: 'Leader chưa assign bug nào (thiếu "Status: Assigned" + "Assignee"). Dừng vòng sửa lỗi.' });
-            st.fixStep = 'check';
-            save(st);
-            break;
+            const anyFixed = parseBugs(st.slug).some(b => b.status === 'fixed');
+            if (!anyFixed) {
+              ctx.send({ type: 'note', agent: 'leader', tone: 'error', text: 'Leader chưa assign bug nào ("status": "assigned" + "assignee"). Dừng vòng sửa lỗi.' });
+              st.fixStep = 'check';
+              save(st);
+              break;
+            }
+          } else {
+            ctx.send({ type: 'assign', round: st.round, backend: groups.backend, frontend: groups.frontend });
+            await parallel(tasks);
           }
-          ctx.send({ type: 'assign', round: st.round, backend: groups.backend, frontend: groups.frontend });
-          await parallel(tasks);
           st.fixStep = 'retest';
           save(st);
         }
         if (st.fixStep === 'retest') {
           const fixed = parseBugs(st.slug).filter(b => b.status === 'fixed').map(b => b.id);
           await runStage(ctx, st, 'tester', 'retest', `Kiểm thử lại ${fixed.join(', ') || 'các bug đã sửa'}`,
-            `Kiểm thử lại các bug Status: Fixed trong bugs.md: ${fixed.join(', ') || '(xem bugs.md)'}. Đạt → Verified, chưa đạt → Reopened (kèm bằng chứng ở mục Retest). Chạy lại regression main case; lỗi mới thêm bug Status: Open. Cập nhật test-report.md (mục "Vòng ${st.round}").`);
+            `Kiểm thử lại các bug "status": "fixed" trong ${relDir(st.slug)}/bugs/: ${fixed.join(', ') || '(xem thư mục bugs/)'}. Đạt → "verified", chưa đạt → "reopened" (kèm bằng chứng ở "retest"). Chạy lại regression main case; lỗi mới thì ${BUG_HOW(relDir(st.slug), 'tester')} Cập nhật test-report.md (mục "Vòng ${st.round}").`,
+            [], { fresh: ['test-report.md'] });
           st.fixStep = 'check';
           save(st);
         }
@@ -237,7 +347,7 @@ module.exports = function createPipeline({ workspace, templateDir, maxRounds = 3
     async summary(ctx, st) {
       const c = bugCount(st.slug);
       await runStage(ctx, st, 'leader', 'summary', 'Tổng kết → summary.md',
-        `Viết summary.md theo vai trò (phần TỔNG KẾT). Thống kê bug: tổng ${c.total}, đã xác nhận ${c.verified}, còn mở ${c.open}.`,
+        `Viết summary.md theo vai trò (phần TỔNG KẾT). Thống kê bug: tổng ${c.total}, đã xác nhận ${c.verified}, không sửa (wontfix) ${c.wontfix}, còn mở ${c.open}. Kết quả kiểm tra tự động ở gate-report.md.`,
         ['summary.md']);
     },
   };
@@ -255,6 +365,7 @@ module.exports = function createPipeline({ workspace, templateDir, maxRounds = 3
       st.status = 'done';
       st.stage = 'done';
       save(st);
+      if (ctx.checkpoint) ctx.checkpoint(`xong tính năng · ${st.slug}`);
       ctx.send({ type: 'pipeline_end', status: 'done', slug: st.slug, dir: relDir(st.slug), bugs: bugCount(st.slug) });
     } catch (e) {
       st.status = ctx.stopped() ? 'stopped' : 'error';
@@ -275,6 +386,7 @@ module.exports = function createPipeline({ workspace, templateDir, maxRounds = 3
     try { ds = JSON.parse(fs.readFileSync(stateFile, 'utf8')); } catch {}
     const first = !ds.sessionId;
     ctx.send({ type: 'stage', key: 'docker', agent: 'devops', status: 'run', title: 'Dựng/cập nhật Docker cho toàn dự án và chạy thử' });
+    if (ctx.checkpoint) ctx.checkpoint('trước DevOps dựng Docker');
     const prompt = [
       first ? `# VAI TRÒ CỦA BẠN (DevOps)\n\n${roleText('devops')}\n\n---\n` : '',
       '# NHIỆM VỤ: dựng hoặc cập nhật môi trường Docker cho TOÀN BỘ dự án hiện tại, rồi chạy thử.',
@@ -293,5 +405,5 @@ module.exports = function createPipeline({ workspace, templateDir, maxRounds = 3
     ctx.send({ type: 'docker_changed' });
   }
 
-  return { create, load, latest, execute, parseBugs, runDevops, STAGES };
+  return { create, load, latest, list, execute, parseBugs, runDevops, STAGES };
 };

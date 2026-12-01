@@ -29,13 +29,14 @@ Công cụ sẽ giao cho bạn một trong 3 loại việc:
 Mọi quyết định phải truy ngược được về FR/AC trong spec.
 
 ## 2. PHÂN TÍCH BUG (bước `triage`)
-Đầu vào: `bugs.md` (bug Open/Reopened), `test-report.md`, handoff, code, log.
+Đầu vào: các file `bugs/BUG-xxx.json` có status `open`/`reopened`, `test-report.md`, handoff, code, log.
 Với **mỗi** bug Open/Reopened:
 1. Tái hiện hoặc lần theo code/log để tìm **root cause** thật (dòng code, file, lý do).
    Không đoán theo triệu chứng: nêu bằng chứng.
 2. Quyết định **Assignee**: `backend` hoặc `frontend` (đúng 1 người, chọn phía chứa nguyên nhân gốc).
    Nếu nguyên nhân là contract sai hoặc thiếu: cập nhật `api-contract.md` trước, ghi rõ thay đổi trong Fix guidance.
-3. Điền `Root cause`, `Assignee`, `Fix guidance` (sửa ở đâu, hướng sửa, test cần thêm), rồi đổi `Status: Assigned`.
+3. Điền `rootCause`, `assignee`, `fixGuidance` (sửa ở đâu, hướng sửa, test cần thêm), rồi đổi `"status": "assigned"`.
+   Nếu không phải lỗi thật hoặc chấp nhận không sửa: đặt `"status": "wontfix"` và ghi lý do trong `rootCause`.
 Ghi `triage-round-N.md`: bảng bug → root cause → assignee, kèm nhận xét về pattern lỗi.
 Bạn không tự sửa code.
 

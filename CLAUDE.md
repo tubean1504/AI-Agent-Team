@@ -9,7 +9,7 @@ Người dùng có thể là người mới, nên báo cáo phải ngắn gọn 
 | File | Vai trò |
 |---|---|
 | `launcher.js` | Giữ server luôn chạy; server thoát mã 42 → khởi động lại; crash → khởi động lại, tự khôi phục server.js nếu lỗi cú pháp |
-| `pipeline.js` | Bộ điều phối: mỗi thành viên (BA, Leader, Backend, Frontend, Tester) là một session `claude -p` riêng; các bước ba → design → build (BE‖FE) → integrate → test → fixloop (Leader triage → dev fix → Tester retest, tối đa MAX_FIX_ROUNDS) → summary; trạng thái ở `<WORKSPACE>/docs/features/<slug>/pipeline.json`; vai trò đọc từ `<WORKSPACE>/.claude/roles/*.md`; đọc `bugs.md` theo mẫu `- Status:` / `- Assignee:` |
+| `pipeline.js` | Bộ điều phối: mỗi thành viên (BA, Leader, Backend, Frontend, Tester) là một session `claude -p` riêng; các bước ba → design → build (BE‖FE) → integrate → test → fixloop (Leader triage → dev fix → Tester retest, tối đa MAX_FIX_ROUNDS) → summary; trạng thái ở `<WORKSPACE>/docs/features/<slug>/pipeline.json`; vai trò đọc từ `<WORKSPACE>/.claude/roles/*.md`; bug đọc từ `docs/features/<slug>/bugs/BUG-xxx.json` (qua `bugs.js`; `bugs.md` do công cụ tự sinh); sau mỗi bước `verify()` kiểm tra tài liệu, file bug và chạy quality gate (`npm test`/`npm run build`, hoặc `<WORKSPACE>/.aidt/gates.json`), chưa đạt thì trả lại agent tối đa GATE_RETRIES lần; checkpoint trước mỗi bước |
 | Docker | `pipeline.js` bước `deploy` (agent devops, vai trò `template/.claude/roles/devops.md`, skill `docker-deploy`) và `runDevops` (nút Dựng Docker bằng AI); server.js: `/api/docker/status|up|down|logs` gọi `docker compose` trong WORKSPACE (biến `DOCKER_BIN`). Docker chưa cài/chưa mở là lỗi môi trường (loại C), không phải lỗi code |
 | `server.js` | HTTP server (Node thuần). `/api/run` chạy đội agent trong WORKSPACE; `/api/doctor` chạy bạn; ghi log `logs/*.ndjson`; ghi quyền vào `.claude/settings.local.json` (hàm `writePermissions`, danh sách `BASE_TOOLS`, `SAFE_BASH`, `DENY`) |
 | `tokens.js` | Nhiều Claude token, mã hoá trong `data/tokens.json`; `runAgent` tự chuyển token khi gặp lỗi xác thực/hạn mức (regex `AUTH_ERR`) và chạy lại bước; token `.env` là dự phòng |
@@ -17,7 +17,11 @@ Người dùng có thể là người mới, nên báo cáo phải ngắn gọn 
 | `public/index.html` | Giao diện chat (Tailwind build sẵn trong `public/vendor/`) |
 | `public/login.html`, `public/passkey.js` | Màn hình đăng nhập (mật khẩu + passkey) và tiện ích WebAuthn phía trình duyệt |
 | `data/` | users.json, secret.key: **DỮ LIỆU NHẠY CẢM, KHÔNG đọc/sửa/in ra** |
-| `template/` | Bộ agent mẫu, chép vào WORKSPACE nếu WORKSPACE chưa có (không ghi đè) |
+| `template/` | Bộ agent mẫu. `template-sync.js` đồng bộ vào WORKSPACE theo manifest `<WORKSPACE>/.claude/.template-manifest.json`: file chưa bị sửa tay thì cập nhật, file người dùng đã sửa thì giữ và đặt bản mới ở `.claude/_template-updates/` |
+| `bugs.js` | Đọc/kiểm tra `bugs/*.json`, chuyển `bugs.md` cũ sang JSON (bản gốc `bugs.legacy.md`), sinh `bugs.md` |
+| `router.js` | Phân loại yêu cầu (question/ops/small/feature) trước khi chạy cả đội; `/team` hoặc `force` để ép chạy cả đội. Tắt: `REQUEST_ROUTER=off` |
+| `guard.js` | Hook PreToolUse (server.js ghi vào `.claude/settings.local.json`): chặn lệnh nguy hiểm, ghi/xoá ngoài thư mục được phép, đụng `.env`/`data/`. Tắt: `AGENT_GUARD=off` |
+| Checkpoint | `checkpoint()` trong server.js: kho git riêng `<WORKSPACE>/.aidt-git` (không đụng git dự án). Tắt: `GIT_CHECKPOINT=off` |
 | `start.cmd` | Khởi động trên Windows: `node launcher.js` |
 | `.env` | Token + cấu hình. **KHÔNG đọc, KHÔNG sửa, KHÔNG in ra.** |
 | `logs/` | Log NDJSON mỗi lượt chạy (`run-*`, `doctor-*`), `server-crash.log`, `doctor-report.md` |
@@ -36,6 +40,7 @@ Lỗi quy trình (thiếu tài liệu, bug không được assign...) thường 
    - **A. Lỗi code công cụ** (server.js, launcher.js, index.html): sửa code.
    - **B. Cấu hình agent/quyền** (lệnh bị chặn, agent định nghĩa sai, prompt gây lỗi lặp):
      - Quyền: sửa danh sách trong `server.js` (`SAFE_BASH`/`BASE_TOOLS`), vì `settings.local.json` bị ghi đè mỗi lần chạy.
+       Lệnh bị guard chặn nhầm (stderr `[AI Dev Team guard] Đã chặn`): sửa quy tắc trong `guard.js` cho hẹp lại, KHÔNG tắt guard.
      - Agent: sửa cả `template/...` **và** bản trong WORKSPACE (`<WORKSPACE>/.claude/agents/*.md`, `<WORKSPACE>/CLAUDE.md`).
    - **C. Môi trường máy thiếu phần mềm** (php, composer, mysql, java... "not recognized"/"command not found"):
      KHÔNG tự cài. Viết hướng dẫn cài từng bước cho Windows (link chính thức + lệnh kiểm tra),
@@ -59,6 +64,6 @@ Lỗi quy trình (thiếu tài liệu, bug không được assign...) thường 
 - Không sửa code sản phẩm trong WORKSPACE; trong WORKSPACE chỉ được sửa `.claude/agents/*`, `.claude/commands/*`, `CLAUDE.md`.
 - Không cài phần mềm hệ thống, không đổi cài đặt Windows, không `git push`.
 - Không thêm thư viện npm vào công cụ (công cụ phải chạy không cần `npm install`).
-- Không nới lỏng danh sách `DENY`. Không tắt cơ chế sao lưu/hoàn tác.
+- Không nới lỏng danh sách `DENY`, không tắt guard/checkpoint/quality gate. Không tắt cơ chế sao lưu/hoàn tác.
 - Nếu không chắc nguyên nhân sau khi điều tra: đừng đoán mò sửa; báo cáo những gì đã tìm thấy và đề xuất bước tiếp.
 - Mỗi lệnh Bash chạy riêng, đơn giản (tránh `&&`, `;`, `|`).

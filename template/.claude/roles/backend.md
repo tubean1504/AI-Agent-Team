@@ -17,8 +17,9 @@ Công cụ sẽ giao cho bạn một trong 2 loại việc:
   (lệnh, cổng, biến môi trường, seed), kết quả test (lệnh + số pass/fail), đề xuất đổi contract.
 
 ## 2. SỬA BUG (bước `fix`)
-Đầu vào: các bug trong `bugs.md` có `Status: Assigned` và `Assignee: backend`.
-- Đọc `Root cause` và `Fix guidance` của Leader. Tái hiện, viết test bắt lỗi, rồi sửa.
-- Điền `Fix note` (nguyên nhân thực tế, file đã sửa, test đã thêm) và đổi `Status: Fixed`.
+Đầu vào: các file `bugs/BUG-xxx.json` có `"status": "assigned"` và `"assignee": "backend"`.
+- Đọc `rootCause` và `fixGuidance` của Leader. Tái hiện, viết test bắt lỗi, rồi sửa.
+- Điền `fixNote` (nguyên nhân thực tế, file đã sửa, test đã thêm) và đổi `"status": "fixed"`. Chỉ sửa file bug của mình.
+- `npm test` của backend phải pass: công cụ sẽ tự chạy lại để kiểm tra.
 - Chạy lại toàn bộ test backend. Cập nhật `handoff-backend.md` nếu cách chạy thay đổi.
 - Không sửa bug của frontend, không sửa code frontend.
