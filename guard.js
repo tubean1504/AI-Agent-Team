@@ -31,7 +31,6 @@ const DANGER = [
   [/\bgit\s+clean\s+[^|;&]*-[a-z]*f/i, 'git clean -f (xoá file chưa theo dõi)'],
   [/\bgit\s+(checkout|restore)\s+(--\s+)?\.(\s|$)/i, 'git checkout/restore . (huỷ toàn bộ thay đổi)'],
   [/\bgit\s+(branch\s+-D|filter-branch|update-ref\s+-d)\b/i, 'thao tác git xoá lịch sử/nhánh'],
-  [/--git-dir[= ]\S*\.aidt-git/i, 'đụng vào kho checkpoint .aidt-git của công cụ'],
   [/\bdd\s+[^|;&]*\bof=/i, 'ghi thẳng ra thiết bị bằng dd'],
   [/\breg(\.exe)?\s+(delete|add|import)\b/i, 'sửa Windows Registry'],
   [/\b(setx|bcdedit|netsh|sc(\.exe)?\s+(delete|config|stop))\b/i, 'đổi cấu hình hệ thống Windows'],
@@ -70,6 +69,10 @@ const expandHome = t => t.replace(/^~(?=$|[\\/])/, require('os').homedir()).repl
 const fromMsys = t => (IS_WIN ? (/^\/[a-z](\/|$)/i.test(t) ? `${t[1].toUpperCase()}:\\${t.slice(3).replace(/\//g, '\\')}` : t) : t.replace(/\\/g, '/'));
 
 function checkBash(cmd, root, allowed, protect) {
+  // Kho checkpoint .aidt-git: agent chỉ được xem (diff/log/show/status), không được ghi/đổi
+  if (/\.aidt-git/i.test(cmd) && !/^\s*git\s+(--git-dir[= ]\S+\s+)?(--work-tree[= ]\S+\s+)?(diff|log|show|status)\b[^|;&]*$/i.test(cmd.trim())) {
+    block('chỉ được xem kho checkpoint .aidt-git (git diff/log/show/status), không được thay đổi');
+  }
   for (const [re, why] of DANGER) if (why && re.test(cmd)) block(why);
   let cwd = root;
   for (const part of splitCommands(cmd)) {

@@ -552,7 +552,7 @@ function handle(ev) {
     }
     case 'round':
       st.round = ev.round; st.maxRounds = ev.max; renderPipeline();
-      addNotice(`🐞 <b>Vòng sửa lỗi ${ev.round}/${ev.max}</b>: còn ${ev.bugs.length} bug, chuyển Leader phân tích nguyên nhân gốc.
+      addNotice(`🐞 <b>Vòng sửa lỗi ${ev.round}${ev.max ? '/' + ev.max : ''}</b>: còn ${ev.bugs.length} bug → Leader phân tích → Dev sửa + đánh giá ảnh hưởng → Tester test lại.
         <ul class="list-disc pl-5 mt-1">${ev.bugs.map(b => `<li>${esc(b)}</li>`).join('')}</ul>`, 'error');
       break;
     case 'assign': {

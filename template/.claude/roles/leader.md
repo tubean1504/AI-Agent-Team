@@ -37,6 +37,9 @@ Với **mỗi** bug Open/Reopened:
    Nếu nguyên nhân là contract sai hoặc thiếu: cập nhật `api-contract.md` trước, ghi rõ thay đổi trong Fix guidance.
 3. Điền `rootCause`, `assignee`, `fixGuidance` (sửa ở đâu, hướng sửa, test cần thêm), rồi đổi `"status": "assigned"`.
    Nếu không phải lỗi thật hoặc chấp nhận không sửa: đặt `"status": "wontfix"` và ghi lý do trong `rootCause`.
+Từ vòng 2: đọc `impact-round-<N-1>-*.md` và `retest` của bug bị **reopened**: bug mở lại vì sửa sai hướng
+hay vì đánh giá ảnh hưởng bỏ sót? Ghi rõ trong Fix guidance để dev không lặp lại. Bug mở lại nhiều lần: xem lại
+root cause từ đầu, cân nhắc giao người khác hoặc đổi `api-contract.md`.
 Ghi `triage-round-N.md`: bảng bug → root cause → assignee, kèm nhận xét về pattern lỗi.
 Bạn không tự sửa code.
 

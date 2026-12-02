@@ -56,7 +56,7 @@ Mỗi thành viên chạy trong **một session Claude riêng**. Họ không nó
 | 3. Xây dựng (song song) | Backend ‖ Frontend | thiết kế + plan | code, handoff-backend.md / handoff-frontend.md (+ công cụ tự chạy test/build) |
 | 4. Ghép UI + API | Frontend | handoff-backend.md | bugs/BUG-xxx.json (nếu lỗi) |
 | 5. Kiểm thử | Tester | spec, contract, handoff | testcases.md, test-report.md, bugs/BUG-xxx.json |
-| 6. Vòng sửa lỗi (tối đa `MAX_FIX_ROUNDS`) | Leader → Backend/Frontend → Tester | bugs/*.json | Leader: root cause + assign (triage-round-N.md) · Dev: sửa (Fixed) · Tester: Verified/Reopened |
+| 6. Vòng sửa lỗi (lặp đến khi hết bug) | Leader → Backend/Frontend → Tester | bugs/*.json | Leader: root cause + assign (triage-round-N.md) · Dev: sửa + **đánh giá ảnh hưởng** (impact-round-N-*.md, skill *impact-analysis*) · Tester: test lại theo đánh giá → Verified/Reopened, bug mới → vòng sau |
 | 7. Docker | DevOps | thiết kế, handoff, code | docker-compose.yml, Dockerfile, DEPLOY.md, deploy-report.md |
 | 8. Tổng kết | Leader | tất cả | summary.md |
 
@@ -66,6 +66,19 @@ Mỗi thành viên chạy trong **một session Claude riêng**. Họ không nó
 - Vai trò của từng người nằm ở `<WORKSPACE>\.claude\roles\*.md`, skill của Leader ở `<WORKSPACE>\.claude\skills\`.
   Bạn có thể sửa các file này để điều chỉnh cách làm việc.
 - Model riêng cho từng người: điền `MODEL_LEADER=opus`, `MODEL_BACKEND=sonnet`... trong `.env`.
+
+## Vòng sửa lỗi đến khi hết bug
+```
+Tester test → có bug ─► Leader: root cause + giao đúng người ─► Dev sửa + đánh giá ảnh hưởng ─► Tester test lại theo đánh giá
+                 ▲                                                                                   │
+                 └──────────── còn bug (mở lại hoặc bug mới) ◄──────────────────────────────────────┘
+                                                hết bug ─► DevOps ─► Tổng kết
+```
+- Sau khi sửa, Backend/Frontend **bắt buộc** đánh giá ảnh hưởng (skill `impact-analysis`): đã sửa file/hàm nào, chức năng nào
+  có thể bị ảnh hưởng, mức rủi ro, test case cần chạy lại. App kiểm tra; thiếu thì trả lại dev.
+- Tester dựa vào đánh giá đó để chọn test chạy lại (rủi ro cao trước) và ghi bảng vào `test-report.md`.
+- **Chốt an toàn** (tạm dừng, bấm ▶ Tiếp tục để chạy tiếp): quá `MAX_FIX_ROUNDS` vòng (mặc định 10, `0` = không giới hạn),
+  hoặc một bug bị mở lại `REOPEN_LIMIT` lần (mặc định 3), thường là dấu hiệu cần bạn quyết định.
 
 ## Phân loại yêu cầu (đỡ tốn token)
 - Ở chế độ 🧩 Làm tính năng mới, app tự nhận diện trước khi chạy cả đội: **câu hỏi** ("bạn code backend chưa?"),

@@ -21,5 +21,9 @@ Công cụ sẽ giao cho bạn một trong 2 loại việc:
 - Đọc `rootCause` và `fixGuidance` của Leader. Tái hiện, viết test bắt lỗi, rồi sửa.
 - Điền `fixNote` (nguyên nhân thực tế, file đã sửa, test đã thêm) và đổi `"status": "fixed"`. Chỉ sửa file bug của mình.
 - `npm test` của backend phải pass: công cụ sẽ tự chạy lại để kiểm tra.
+- **Đánh giá ảnh hưởng (bắt buộc)** theo skill `impact-analysis`: viết `impact-round-<N>-backend.md` và điền `impact`
+  (risk, changed, affected, contractChanged, retestCases, report) vào từng file bug đã sửa. Tester dựa vào đây để test lại.
+  Thiếu phần này công cụ sẽ trả bước fix lại cho bạn.
 - Chạy lại toàn bộ test backend. Cập nhật `handoff-backend.md` nếu cách chạy thay đổi.
-- Không sửa bug của frontend, không sửa code frontend.
+- Không sửa bug của frontend, không sửa code frontend. Nếu bản sửa buộc frontend phải đổi theo (đổi contract),
+  ghi rõ trong đánh giá ảnh hưởng (`contractChanged: true`, rủi ro `high`) để Leader/Tester biết.

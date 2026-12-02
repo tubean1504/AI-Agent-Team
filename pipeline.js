@@ -30,9 +30,12 @@ function slugify(text) {
 }
 
 module.exports = function createPipeline({
-  workspace, templateDir, maxRounds = 3, deploy = true,
-  gate = 'strict', gateRetries = 1, gateTimeoutMin = 10,
+  workspace, templateDir, maxRounds = 10, deploy = true,
+  gate = 'strict', gateRetries = 1, gateTimeoutMin = 10, reopenLimit = 3,
 }) {
+  // maxRounds = 0 → không giới hạn số vòng (vẫn có chốt bug bị mở lại quá reopenLimit lần)
+  const roundCap = st => (st.roundLimit ?? (maxRounds > 0 ? maxRounds : Infinity));
+  const capText = st => (Number.isFinite(roundCap(st)) ? `/${roundCap(st)}` : '');
   const featuresDir = path.join(workspace, 'docs', 'features');
   const dirOf = slug => path.join(featuresDir, slug);
   const relDir = slug => `docs/features/${slug}`;
@@ -170,8 +173,19 @@ module.exports = function createPipeline({
       if (!fs.existsSync(p) || fs.statSync(p).mtimeMs < startedAt - 1000) problems.push(`Chưa cập nhật \`${f}\` trong bước này`);
     }
     const b = bugs(st.slug);
-    const { problems: bugProblems } = b.read();
+    const { bugs: allBugs, problems: bugProblems } = b.read();
     problems.push(...bugProblems.map(p => `File bug sai định dạng: ${p}`));
+    // Bước fix: mỗi bug được giao phải đã sửa (fixed) và có đánh giá ảnh hưởng (skill impact-analysis)
+    for (const id of opts.fixBugs || []) {
+      const bug = allBugs.find(x => x.id === id);
+      if (!bug) { problems.push(`Không tìm thấy bugs/${id}.json`); continue; }
+      if (bug.status !== 'fixed') { problems.push(`${id}: chưa đổi "status": "fixed" (đang là "${bug.status}"). Chưa sửa được thì ghi rõ lý do trong "fixNote" và vẫn phải xử lý`); continue; }
+      const im = bug.impact;
+      if (!im || typeof im !== 'object') { problems.push(`${id}: thiếu "impact" (đánh giá ảnh hưởng theo skill impact-analysis)`); continue; }
+      if (!['low', 'medium', 'high'].includes(String(im.risk || '').toLowerCase())) problems.push(`${id}: "impact.risk" phải là low, medium hoặc high`);
+      if (!Array.isArray(im.retestCases) || !im.retestCases.length) problems.push(`${id}: "impact.retestCases" phải liệt kê test case Tester cần chạy lại`);
+      if (!Array.isArray(im.changed) || !im.changed.length) problems.push(`${id}: "impact.changed" phải liệt kê file/hàm đã sửa`);
+    }
     b.render();
     if (opts.gate?.length && gate !== 'off' && !problems.length) {
       const gp = await runGates(ctx, st, opts.gate);
@@ -188,7 +202,7 @@ module.exports = function createPipeline({
     const first = !st.sessions[agent];
     return [
       first ? `# VAI TRÒ CỦA BẠN (${LABEL[agent]})\n\n${roleText(agent)}\n\n---\n` : '',
-      `# NHIỆM VỤ: bước "${key}"${st.round ? ` (vòng sửa lỗi ${st.round}/${maxRounds})` : ''}`,
+      `# NHIỆM VỤ: bước "${key}"${st.round ? ` (vòng sửa lỗi ${st.round}${capText(st)})` : ''}`,
       `Vai trò: ${agent} · Thư mục tài liệu: ${dir}/`,
       st.resumed ? '\n(TIẾP TỤC) Lần trước bước này bị gián đoạn. Kiểm tra những gì đã có rồi làm nốt, không làm lại từ đầu.\n' : '',
       body,
@@ -219,7 +233,7 @@ module.exports = function createPipeline({
       }
       ctx.send({ type: 'gate_retry', agent, attempt: attempt + 1, max: gateRetries, problems: problems.map(p => p.split('\n')[0]) });
       prompt = [
-        `# KIỂM TRA TỰ ĐỘNG CHƯA ĐẠT (bước "${key}", lần sửa ${attempt + 1}/${gateRetries})`,
+        `# KIỂM TRA TỰ ĐỘNG CHƯA ĐẠT (bước "${key}"${st.round ? `, vòng sửa lỗi ${st.round}${capText(st)}` : ''}, lần sửa ${attempt + 1}/${gateRetries})`,
         `Vai trò: ${agent} · Thư mục tài liệu: ${relDir(st.slug)}/`,
         'Công cụ vừa kiểm tra kết quả bước của bạn và thấy các vấn đề sau:',
         ...problems.map(p => `- ${p}`),
@@ -274,62 +288,103 @@ module.exports = function createPipeline({
         ['testcases.md', 'test-report.md']);
     },
     async fixloop(ctx, st) {
+      // Vòng lặp: Tester báo bug → Leader phân tích + giao → Dev sửa + đánh giá ảnh hưởng → Tester test lại theo đánh giá
+      // → còn bug (mở lại hoặc bug mới) thì quay lại Leader. Dừng khi HẾT bug.
+      // Chốt an toàn: quá số vòng (MAX_FIX_ROUNDS) hoặc một bug bị mở lại quá REOPEN_LIMIT lần → tạm dừng chờ bạn,
+      // bấm "Tiếp tục quy trình" để chạy tiếp.
+      st.reopens = st.reopens || {};
+      if (st.resumed) {
+        if (st.round >= roundCap(st) && Number.isFinite(roundCap(st))) st.roundLimit = st.round + Math.max(1, maxRounds || 1);
+        for (const id of st.stalled || []) st.reopens[id] = 0;
+        st.stalled = [];
+        save(st);
+      }
+      const dir = relDir(st.slug);
       for (;;) {
         if (st.fixStep === 'check') {
           // Bug chưa xong: open/reopened (cần Leader phân tích), assigned (chưa sửa), fixed (chưa kiểm lại)
           const all = parseBugs(st.slug);
           const pending = all.filter(b => PENDING.has(b.status));
           if (!pending.length) {
-            ctx.send({ type: 'note', agent: 'tester', tone: 'good', text: st.round ? 'Tất cả bug đã được xác nhận sửa xong 🎉' : 'Không phát hiện bug 🎉' });
+            ctx.send({ type: 'note', agent: 'tester', tone: 'good', text: st.round ? `Tất cả bug đã được xác nhận sửa xong sau ${st.round} vòng 🎉` : 'Không phát hiện bug 🎉' });
             break;
           }
-          if (st.round >= maxRounds) {
-            ctx.send({ type: 'note', agent: 'leader', tone: 'error', text: `Đã hết ${maxRounds} vòng sửa lỗi, còn ${pending.length} bug chưa xong (${pending.map(b => b.id).join(', ')}). Leader sẽ ghi vào báo cáo.` });
-            break;
+          const stalled = Object.entries(st.reopens).filter(([id, n]) => n >= reopenLimit && pending.some(b => b.id === id)).map(([id]) => id);
+          if (stalled.length) {
+            st.stalled = stalled;
+            save(st);
+            ctx.send({ type: 'note', agent: 'leader', tone: 'error', text: `⏸ ${stalled.join(', ')} đã bị mở lại ${reopenLimit} lần. Tạm dừng để bạn xem (đọc bugs/, impact-round-*.md, triage-round-*.md). Có thể nhắn Trợ lý hướng xử lý, rồi bấm Tiếp tục.` });
+            throw new StageError(`${stalled.join(', ')} bị mở lại ${reopenLimit} lần, cần bạn xem trước khi chạy tiếp`);
+          }
+          if (st.round >= roundCap(st)) {
+            ctx.send({ type: 'note', agent: 'leader', tone: 'error', text: `⏸ Đã chạy ${st.round} vòng sửa lỗi, còn ${pending.length} bug (${pending.map(b => b.id).join(', ')}). Bấm Tiếp tục để chạy thêm.` });
+            throw new StageError(`Đã hết ${st.round} vòng sửa lỗi, còn ${pending.length} bug chưa xong`);
           }
           st.round++;
           st.fixStep = all.some(b => OPEN.has(b.status)) ? 'triage'
             : all.some(b => b.status === 'assigned') ? 'fix' : 'retest';
           save(st);
-          ctx.send({ type: 'round', round: st.round, max: maxRounds, bugs: pending.map(b => `${b.id} ${b.title} [${b.status}]`) });
+          ctx.send({ type: 'round', round: st.round, max: Number.isFinite(roundCap(st)) ? roundCap(st) : null, bugs: pending.map(b => `${b.id} ${b.title} [${b.status}${st.reopens[b.id] ? `, mở lại ${st.reopens[b.id]} lần` : ''}]`) });
         }
         if (st.fixStep === 'triage') {
-          const open = parseBugs(st.slug).filter(b => OPEN.has(b.status)).map(b => b.id);
-          await runStage(ctx, st, 'leader', 'triage', `Phân tích root cause ${open.join(', ')}`,
-            `Phân tích các bug open/reopened trong ${relDir(st.slug)}/bugs/: ${open.join(', ')}. Với mỗi bug: tìm root cause có bằng chứng (đọc code, log, tái hiện nếu cần), điền "rootCause", "assignee" (backend hoặc frontend), "fixGuidance", đổi "status": "assigned" (hoặc "wontfix" kèm lý do nếu chấp nhận không sửa). Nếu cần đổi api-contract.md thì cập nhật và ghi rõ. Viết triage-round-${st.round}.md.`,
+          const open = parseBugs(st.slug).filter(b => OPEN.has(b.status));
+          const reopened = open.filter(b => b.status === 'reopened').map(b => `${b.id} (mở lại ${st.reopens[b.id] || 1} lần)`);
+          await runStage(ctx, st, 'leader', 'triage', `Phân tích root cause ${open.map(b => b.id).join(', ')}`,
+            `Phân tích các bug open/reopened trong ${dir}/bugs/: ${open.map(b => b.id).join(', ')}. Với mỗi bug: tìm root cause có bằng chứng (đọc code, log, tái hiện nếu cần), điền "rootCause", "assignee" (backend hoặc frontend), "fixGuidance", đổi "status": "assigned" (hoặc "wontfix" kèm lý do nếu chấp nhận không sửa). Nếu cần đổi api-contract.md thì cập nhật và ghi rõ.` +
+            (reopened.length ? ` Bug bị MỞ LẠI: ${reopened.join(', ')}: đọc "retest" của Tester và impact-round-${st.round - 1}-*.md để xác định sửa sai hướng hay đánh giá ảnh hưởng bỏ sót, ghi rõ trong fixGuidance.` : '') +
+            ` Viết triage-round-${st.round}.md.`,
             [`triage-round-${st.round}.md`]);
           const still = parseBugs(st.slug).filter(b => OPEN.has(b.status)).map(b => b.id);
-          if (still.length) ctx.send({ type: 'note', agent: 'leader', tone: 'error', text: `Leader chưa xử lý: ${still.join(', ')} (vẫn open/reopened).` });
+          if (still.length) ctx.send({ type: 'note', agent: 'leader', tone: 'error', text: `Leader chưa xử lý: ${still.join(', ')} (vẫn open/reopened), sẽ xem lại ở vòng sau.` });
           st.fixStep = 'fix';
           save(st);
         }
         if (st.fixStep === 'fix') {
           const groups = { backend: [], frontend: [] };
           for (const b of parseBugs(st.slug)) if (b.status === 'assigned' && groups[b.assignee]) groups[b.assignee].push(b.id);
-          const tasks = Object.entries(groups).filter(([, ids]) => ids.length).map(([agent, ids]) =>
-            runStage(ctx, st, agent, 'fix', `Sửa ${ids.join(', ')}`,
-              `Sửa các bug Leader giao cho bạn: ${ids.map(id => `${relDir(st.slug)}/bugs/${id}.json`).join(', ')} ("status": "assigned", "assignee": "${agent}"). Đọc rootCause và fixGuidance; tái hiện, sửa, thêm test; điền "fixNote" và đổi "status": "fixed". Chạy lại test. Không sửa bug của người khác.`,
-              [], { gate: [agent] }));
+          // Ghi nhớ bug giao cho ai ở vòng này (để resume giữa chừng vẫn kiểm tra đúng)
+          st.assigned = st.assigned || {};
+          if (!st.assigned[st.round]) st.assigned[st.round] = groups;
+          const plan = st.assigned[st.round];
+          save(st);
+          const tasks = Object.entries(plan).filter(([, ids]) => ids.length).map(([agent, ids]) =>
+            runStage(ctx, st, agent, 'fix', `Sửa ${ids.join(', ')} + đánh giá ảnh hưởng`,
+              `Sửa các bug Leader giao cho bạn: ${ids.map(id => `${dir}/bugs/${id}.json`).join(', ')} ("status": "assigned", "assignee": "${agent}"). Đọc rootCause và fixGuidance; tái hiện, sửa, thêm test; điền "fixNote" và đổi "status": "fixed". Chạy lại test. Không sửa bug của người khác.\n` +
+              `SAU KHI SỬA: dùng skill \`impact-analysis\` để đánh giá ảnh hưởng: viết ${dir}/impact-round-${st.round}-${agent}.md và điền "impact" (risk, changed, affected, contractChanged, retestCases, report) vào từng file bug đã sửa. Tester sẽ test lại dựa trên đánh giá này.`,
+              [`impact-round-${st.round}-${agent}.md`], { gate: [agent], fixBugs: ids }));
           if (!tasks.length) {
             const anyFixed = parseBugs(st.slug).some(b => b.status === 'fixed');
             if (!anyFixed) {
-              ctx.send({ type: 'note', agent: 'leader', tone: 'error', text: 'Leader chưa assign bug nào ("status": "assigned" + "assignee"). Dừng vòng sửa lỗi.' });
+              ctx.send({ type: 'note', agent: 'leader', tone: 'error', text: 'Leader chưa giao bug nào ("status": "assigned" + "assignee"). Quay lại để Leader xử lý.' });
               st.fixStep = 'check';
               save(st);
-              break;
+              continue;
             }
           } else {
-            ctx.send({ type: 'assign', round: st.round, backend: groups.backend, frontend: groups.frontend });
+            ctx.send({ type: 'assign', round: st.round, backend: plan.backend, frontend: plan.frontend });
             await parallel(tasks);
           }
           st.fixStep = 'retest';
           save(st);
         }
         if (st.fixStep === 'retest') {
-          const fixed = parseBugs(st.slug).filter(b => b.status === 'fixed').map(b => b.id);
-          await runStage(ctx, st, 'tester', 'retest', `Kiểm thử lại ${fixed.join(', ') || 'các bug đã sửa'}`,
-            `Kiểm thử lại các bug "status": "fixed" trong ${relDir(st.slug)}/bugs/: ${fixed.join(', ') || '(xem thư mục bugs/)'}. Đạt → "verified", chưa đạt → "reopened" (kèm bằng chứng ở "retest"). Chạy lại regression main case; lỗi mới thì ${BUG_HOW(relDir(st.slug), 'tester')} Cập nhật test-report.md (mục "Vòng ${st.round}").`,
+          const fixedBugs = parseBugs(st.slug).filter(b => b.status === 'fixed');
+          const fixed = fixedBugs.map(b => b.id);
+          const impactFiles = ['backend', 'frontend'].map(a => `impact-round-${st.round}-${a}.md`).filter(f => fs.existsSync(path.join(dirOf(st.slug), f)));
+          const plan = fixedBugs.map(b => `  - ${b.id} [rủi ro ${b.impact?.risk || '?'}${b.impact?.contractChanged ? ', ĐỔI CONTRACT' : ''}]: chạy lại ${(b.impact?.retestCases || []).join(', ') || '(dev chưa ghi, tự xác định)'}`).join('\n');
+          await runStage(ctx, st, 'tester', 'retest', `Kiểm thử lại ${fixed.join(', ') || 'các bug đã sửa'} theo đánh giá ảnh hưởng`,
+            `Kiểm thử lại các bug "status": "fixed" trong ${dir}/bugs/: ${fixed.join(', ') || '(xem thư mục bugs/)'}.\n` +
+            `Đánh giá ảnh hưởng của dev: ${impactFiles.map(f => `${dir}/${f}`).join(', ') || '(không có file)'}. Tóm tắt test cần chạy lại:\n${plan}\n` +
+            `Ưu tiên rủi ro high → medium → low; bug đổi contract thì test cả phía bên kia. Đạt → "verified", chưa đạt → "reopened" (kèm bằng chứng ở "retest"). Chạy thêm regression main case; lỗi mới thì ${BUG_HOW(dir, 'tester')} Cập nhật test-report.md (mục "Vòng ${st.round}", có bảng TC chạy lại theo đánh giá ảnh hưởng).`,
             [], { fresh: ['test-report.md'] });
+          // Đếm số lần mỗi bug bị mở lại (để phát hiện vòng lặp không tiến triển)
+          const after = parseBugs(st.slug);
+          for (const id of fixed) if (after.find(b => b.id === id)?.status === 'reopened') st.reopens[id] = (st.reopens[id] || 0) + 1;
+          const fresh = after.filter(b => b.status === 'open').map(b => b.id);
+          const re = fixed.filter(id => after.find(b => b.id === id)?.status === 'reopened');
+          const ok = fixed.filter(id => after.find(b => b.id === id)?.status === 'verified');
+          ctx.send({ type: 'note', agent: 'tester', tone: re.length || fresh.length ? 'error' : 'good',
+            text: `Vòng ${st.round}: đạt ${ok.length}${ok.length ? ` (${ok.join(', ')})` : ''} · mở lại ${re.length}${re.length ? ` (${re.join(', ')})` : ''} · bug mới ${fresh.length}${fresh.length ? ` (${fresh.join(', ')})` : ''}${re.length || fresh.length ? ' → chuyển Leader phân tích' : ''}` });
           st.fixStep = 'check';
           save(st);
         }

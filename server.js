@@ -22,7 +22,9 @@ const WORKSPACE = path.resolve(process.env.WORKSPACE || path.join(ROOT, 'workspa
 const CLAUDE_BIN = resolveClaudeBin();
 const pipeline = require('./pipeline')({
   workspace: WORKSPACE, templateDir: path.join(ROOT, 'template'),
-  maxRounds: Math.max(1, Number(process.env.MAX_FIX_ROUNDS) || 3),
+  // MAX_FIX_ROUNDS: số vòng tối đa trước khi tạm dừng hỏi bạn (mặc định 10; 0 = không giới hạn, chạy đến khi hết bug)
+  maxRounds: /^\d+$/.test(String(process.env.MAX_FIX_ROUNDS || '').trim()) ? Number(process.env.MAX_FIX_ROUNDS) : 10,
+  reopenLimit: Math.max(1, Number(process.env.REOPEN_LIMIT) || 3),
   deploy: (process.env.DOCKER_DEPLOY || 'on').toLowerCase() !== 'off',
   gate: ['strict', 'warn', 'off'].includes(String(process.env.QUALITY_GATE).toLowerCase()) ? String(process.env.QUALITY_GATE).toLowerCase() : 'strict',
   gateRetries: Math.max(0, Number(process.env.GATE_RETRIES ?? 1) || 0),

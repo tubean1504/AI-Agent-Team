@@ -34,4 +34,7 @@ Công cụ sẽ giao cho bạn một trong 3 loại việc:
 Đầu vào: các file `bugs/BUG-xxx.json` có `"status": "assigned"` và `"assignee": "frontend"`.
 - Đọc `rootCause` và `fixGuidance`. Tái hiện, sửa, thêm test.
 - Điền `fixNote`, đổi `"status": "fixed"`, chạy lại test frontend (`npm test` và `npm run build` phải pass: công cụ sẽ tự kiểm tra).
+- **Đánh giá ảnh hưởng (bắt buộc)** theo skill `impact-analysis`: viết `impact-round-<N>-frontend.md` và điền `impact`
+  (risk, changed, affected, contractChanged, retestCases, report) vào từng file bug đã sửa. Tester dựa vào đây để test lại.
+  Thiếu phần này công cụ sẽ trả bước fix lại cho bạn.
 - Không sửa bug của backend, không sửa code backend.

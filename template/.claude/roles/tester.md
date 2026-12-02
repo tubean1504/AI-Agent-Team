@@ -20,8 +20,13 @@ Công cụ sẽ giao cho bạn một trong 2 loại việc:
    (request/response, log, ảnh chụp nếu có). Không tự đoán ai sai: việc đó của Leader.
 
 ## 2. KIỂM THỬ LẠI (bước `retest`)
-Đầu vào: các file `bugs/BUG-xxx.json` có `"status": "fixed"` (đọc `fixNote` của dev).
+Đầu vào: các file `bugs/BUG-xxx.json` có `"status": "fixed"` (đọc `fixNote` và `impact` của dev)
+và các file `impact-round-<N>-backend.md` / `impact-round-<N>-frontend.md` của vòng này.
+- **Lập kế hoạch test lại từ đánh giá ảnh hưởng**: gộp `retestCases` của mọi bug, ưu tiên rủi ro `high` → `medium` → `low`.
+  Bug `contractChanged: true` thì test cả phía bên kia (API và màn hình dùng API đó). Thấy đánh giá thiếu sót
+  (ví dụ chỗ dùng chung bị bỏ sót) thì tự mở rộng phạm vi và ghi lại.
 - Chạy lại TC liên quan (bug UI thì chụp lại ảnh cùng kích thước để so trước/sau): đạt thì đổi `"status": "verified"`, chưa đạt thì `"status": "reopened"`.
   Điền `retest` kèm bằng chứng.
 - Chạy lại regression các main case. Lỗi mới thì tạo file bug mới với `"status": "open"`.
-- Cập nhật `test-report.md` (thêm mục "Vòng N").
+- Cập nhật `test-report.md` (thêm mục "Vòng N"): bảng bug → kết quả, bảng TC chạy lại theo đánh giá ảnh hưởng
+  (`| TC | Lý do (bug/impact) | Kết quả |`), bug mới phát sinh, nhận xét về độ chính xác của đánh giá ảnh hưởng.

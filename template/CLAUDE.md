@@ -12,8 +12,9 @@ BA: spec.md, spec-diagram.md
  → Backend (build) ‖ Frontend (build, dùng mock)            [song song]
  → Frontend: tích hợp API thật (lỗi → bugs/BUG-xxx.json)
  → Tester: testcases.md, test-report.md (lỗi → bugs/BUG-xxx.json)
- → Vòng sửa lỗi (tối đa 3):
-     Leader: tìm root cause, assign backend|frontend → Dev: sửa → Tester: retest
+ → Vòng sửa lỗi (lặp đến khi hết bug):
+     Leader: tìm root cause, assign backend|frontend → Dev: sửa + đánh giá ảnh hưởng → Tester: retest theo đánh giá
+     (lặp lại đến khi hết bug)
  → DevOps: Docker (mysql + backend + frontend), chạy thử → deploy-report.md
  → Leader: summary.md
 ```
@@ -34,6 +35,7 @@ BA: spec.md, spec-diagram.md
 | bugs/BUG-xxx.json | Tester/Frontend báo; Leader phân tích & assign; Dev sửa; Tester xác nhận | Tất cả |
 | bugs.md | Công cụ tự sinh từ bugs/*.json (**không sửa**) | Người dùng |
 | triage-round-N.md | Leader | Dev, người dùng |
+| impact-round-N-backend.md / impact-round-N-frontend.md | Backend / Frontend (skill impact-analysis) | Tester, Leader |
 | deploy-report.md | DevOps (Docker: đã làm gì, kết quả chạy thử, URL) | Leader, người dùng |
 | summary.md | Leader | Người dùng |
 | pipeline.json | Công cụ: **không sửa** | |
@@ -56,14 +58,15 @@ Tên file trùng id: `bugs/BUG-001.json`, `bugs/BUG-002.json`... Nội dung (UTF
   "assignee": "",
   "fixGuidance": "",
   "fixNote": "",
-  "retest": ""
+  "retest": "",
+  "impact": null
 }
 ```
 - `status` (chữ thường): **open → assigned → fixed → verified**. Chưa đạt thì Tester đổi thành **reopened**.
   Leader có thể đặt **wontfix** nếu chấp nhận không sửa (ghi lý do trong `rootCause`).
 - `assignee`: `backend` hoặc `frontend` (Leader điền khi đổi sang `assigned`).
 - Mỗi người chỉ đổi phần của mình: Leader điền `rootCause`, `assignee`, `fixGuidance`, đổi open/reopened → assigned;
-  Dev điền `fixNote`, đổi assigned → fixed; Tester điền `retest`, đổi fixed → verified/reopened, tạo bug mới với `"status": "open"`.
+  Dev điền `fixNote` và `impact` (skill `impact-analysis`), đổi assigned → fixed; Tester điền `retest`, đổi fixed → verified/reopened, tạo bug mới với `"status": "open"`.
 - Đánh số tăng dần (xem các file đã có), không xoá bug cũ. Mỗi người chỉ sửa file bug của mình nên không giẫm chân nhau.
 - **`bugs.md` do công cụ tự sinh từ các file JSON để người dùng đọc. Không sửa `bugs.md`.**
 - Sau mỗi bước công cụ kiểm tra lại: JSON sai định dạng, status/assignee sai sẽ bị trả về để sửa.

@@ -11,7 +11,7 @@ const path = require('path');
 const STATUSES = ['open', 'assigned', 'fixed', 'verified', 'reopened', 'wontfix']; // wontfix: Leader chấp nhận không sửa
 const ASSIGNEES = ['backend', 'frontend'];
 const FIELDS = ['id', 'title', 'status', 'severity', 'reporter', 'related', 'steps', 'actual', 'expected',
-  'rootCause', 'assignee', 'fixGuidance', 'fixNote', 'retest'];
+  'rootCause', 'assignee', 'fixGuidance', 'fixNote', 'impact', 'retest'];
 const GENERATED_MARK = '<!-- AUTO-GENERATED';
 
 // Chuẩn hoá trạng thái (chấp nhận cả tiếng Việt, hoa/thường, emoji thừa)
@@ -127,7 +127,16 @@ module.exports = function bugsOf(featureDir) {
       expected: 'Expected', rootCause: 'Root cause', assignee: 'Assignee', fixGuidance: 'Fix guidance', fixNote: 'Fix note', retest: 'Retest' };
     for (const b of bugs) {
       out.push(`## ${b.id}: ${b.title || ''}`);
-      for (const k of Object.keys(LABELS)) if (b[k] !== undefined && b[k] !== '') out.push(`- ${LABELS[k]}: ${Array.isArray(b[k]) ? b[k].join('; ') : String(b[k]).replace(/\r?\n/g, '\n  ')}`);
+      for (const k of Object.keys(LABELS)) {
+        if (b[k] !== undefined && b[k] !== '') out.push(`- ${LABELS[k]}: ${Array.isArray(b[k]) ? b[k].join('; ') : String(b[k]).replace(/\r?\n/g, '\n  ')}`);
+        if (k === 'fixNote' && b.impact && typeof b.impact === 'object') {
+          const im = b.impact, arr = v => (Array.isArray(v) ? v.join('; ') : String(v ?? ''));
+          out.push(`- Impact: rủi ro **${im.risk || '?'}**${im.contractChanged ? ' · **đổi api-contract**' : ''}${im.report ? ` · chi tiết: ${im.report}` : ''}`);
+          if (im.changed) out.push(`  - Đã sửa: ${arr(im.changed)}`);
+          if (im.affected) out.push(`  - Có thể ảnh hưởng: ${arr(im.affected)}`);
+          if (im.retestCases) out.push(`  - Cần test lại: ${arr(im.retestCases)}`);
+        }
+      }
       for (const k of Object.keys(b)) if (!FIELDS.includes(k)) out.push(`- ${k}: ${typeof b[k] === 'object' ? JSON.stringify(b[k]) : b[k]}`);
       out.push('');
     }
