@@ -29,6 +29,8 @@ const pipeline = require('./pipeline')({
   gate: ['strict', 'warn', 'off'].includes(String(process.env.QUALITY_GATE).toLowerCase()) ? String(process.env.QUALITY_GATE).toLowerCase() : 'strict',
   gateRetries: Math.max(0, Number(process.env.GATE_RETRIES ?? 1) || 0),
   gateTimeoutMin: Math.max(1, Number(process.env.GATE_TIMEOUT_MIN) || 10),
+  // Session của một agent lớn hơn ngần này token thì bước sau mở session mới (đọc lại tài liệu) để đỡ tốn token. 0 = tắt
+  contextReset: /^\d+$/.test(String(process.env.CONTEXT_RESET_TOKENS || '').trim()) ? Number(process.env.CONTEXT_RESET_TOKENS) : 120000,
 });
 const ROUTER = (process.env.REQUEST_ROUTER || 'on').toLowerCase() !== 'off';
 const GUARD = (process.env.AGENT_GUARD || 'on').toLowerCase() !== 'off';
@@ -251,13 +253,14 @@ function startJob(res, { kind, user, run, onFinish, afterEnd }) {
   const log = fs.createWriteStream(logFile);
   log.write(JSON.stringify({ type: 'meta', kind, user: user?.username || null, at: new Date().toISOString() }) + '\n');
 
-  const job = { kind, children: new Set(), stopped: false, errors: [] };
+  const job = { kind, children: new Set(), stopped: false, errors: [], lines: [] };
   current = job;
 
   res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no' });
   const send = obj => {
     const line = JSON.stringify(obj) + '\n';
     log.write(line);
+    if (job.lines.length < 20000) job.lines.push(line);
     try { res.write(line); } catch {}
   };
 
@@ -280,13 +283,20 @@ function startJob(res, { kind, user, run, onFinish, afterEnd }) {
     }
     job.children.add(child);
 
-    let buf = '', sid = sessionId || null, resultOk = false;
+    let buf = '', sid = sessionId || null, resultOk = false, ctxTokens = 0, turns = 0;
     const handleLine = line => {
       if (!line.trim()) return;
       let obj;
       try { obj = JSON.parse(line); } catch { obj = { type: 'log', text: line }; }
       obj.agent = agent;
       if (obj.session_id) sid = obj.session_id;
+      // Kích thước ngữ cảnh hiện tại của session = token đầu vào của lượt gần nhất (dùng để quyết định mở session mới)
+      if (obj.type === 'assistant' && obj.message?.usage) {
+        const u = obj.message.usage;
+        const c = (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0);
+        if (c) ctxTokens = c;
+      }
+      if (obj.type === 'result') turns = obj.num_turns || 0;
       if (obj.type === 'result') {
         resultOk = !obj.is_error && (!obj.subtype || obj.subtype === 'success');
         if (!resultOk && tokens.AUTH_ERR.test(String(obj.result || ''))) authReason = String(obj.result).slice(0, 200);
@@ -314,7 +324,7 @@ function startJob(res, { kind, user, run, onFinish, afterEnd }) {
       if (code !== 0 && code !== null && !job.stopped) errs.push(`[${agent}] Claude Code thoát với mã ${code}`);
       const ok = code === 0 && resultOk && !job.stopped;
       if (ok) authReason = null;
-      resolve({ ok, code, sessionId: sid, stopped: job.stopped, errs, authReason });
+      resolve({ ok, code, sessionId: sid, stopped: job.stopped, errs, authReason, ctxTokens, turns });
     });
     child.stdin.end(prompt);
   });
@@ -392,6 +402,13 @@ function startJob(res, { kind, user, run, onFinish, afterEnd }) {
     try {
       for (const extra of (onFinish ? onFinish(job) : []) || []) send(extra);
     } catch (e) { send({ type: 'stderr', text: String(e.stack || e) }); }
+    // Gợi ý tối ưu (không tốn token): phân tích nhanh lượt vừa chạy, có lãng phí mức cao thì gợi ý cho Tool Doctor tối ưu
+    if (kind === 'run' && !job.stopped) {
+      try {
+        const f = usage.findings([usage.analyzeText(job.lines.join(''), rel(logFile))]).filter(x => x.level === 'high');
+        if (f.length) send({ type: 'usage_hint', findings: f.slice(0, 3).map(x => `${x.area}: ${x.what}`) });
+      } catch {}
+    }
     const uniq = [...new Set(job.errors)];
     if (uniq.length && kind === 'run' && !job.stopped) {
       send({ type: 'tool_error', errors: uniq.slice(0, 10), log: rel(logFile), autoFix: AUTO_FIX });
@@ -465,8 +482,9 @@ function runTeam(res, body, user) {
 }
 
 // ---------- Tool Doctor ----------
-const TOOL_JS = ['server.js', 'launcher.js', 'auth.js', 'pipeline.js', 'tokens.js', 'bugs.js', 'guard.js', 'router.js', 'template-sync.js'];
-const BACKUP_ITEMS = [...TOOL_JS, 'start.cmd', 'CLAUDE.md', 'public', 'template', '.claude/agents'].filter((x, i, a) => a.indexOf(x) === i);
+const TOOL_JS = ['server.js', 'launcher.js', 'auth.js', 'pipeline.js', 'tokens.js', 'bugs.js', 'guard.js', 'router.js', 'template-sync.js', 'analyze-usage.js'];
+const usage = require('./analyze-usage');
+const BACKUP_ITEMS = [...TOOL_JS, 'start.cmd', 'CLAUDE.md', 'public', 'template', '.claude/agents', '.claude/skills'].filter((x, i, a) => a.indexOf(x) === i);
 const WATCH_SKIP = new Set(['node_modules', 'logs', 'backups', 'workspace', '.env', '.git', 'vendor', 'data']);
 
 function makeBackup() {
@@ -495,7 +513,23 @@ function diffSnap(before, after) {
   return changed;
 }
 
+function buildOptimizePrompt(body, backupDir) {
+  return [
+    'Bạn là TOOL DOCTOR của ứng dụng AI Dev Team. Nhiệm vụ lần này: TỐI ƯU LUỒNG LÀM VIỆC VÀ TOKEN của đội agent.',
+    'Dùng skill `token-optimizer` (.claude/skills/token-optimizer/SKILL.md) và làm đúng các bước trong đó; tuân thủ giới hạn an toàn trong CLAUDE.md.',
+    '',
+    `Số lượt chạy gần nhất cần phân tích: ${Math.min(50, Math.max(3, Number(body.last) || 15))} (lệnh: node analyze-usage.js --last <số>)`,
+    body.note ? `Ghi chú của người dùng: ${String(body.note).slice(0, 1000)}` : '',
+    `- Thư mục dự án của đội agent (WORKSPACE): ${WORKSPACE}`,
+    `- Bản sao lưu trước khi sửa: ${rel(backupDir)}`,
+    `- Cấu hình hiện tại: MAX_FIX_ROUNDS=${process.env.MAX_FIX_ROUNDS || '(mặc định 10)'}, CONTEXT_RESET_TOKENS=${process.env.CONTEXT_RESET_TOKENS || '(mặc định 120000)'}, QUALITY_GATE=${process.env.QUALITY_GATE || 'strict'}, model: ${['LEADER', 'BA', 'BACKEND', 'FRONTEND', 'TESTER', 'DEVOPS'].map(a => `${a}=${process.env['MODEL_' + a] || 'mặc định'}`).join(', ')}`,
+    '',
+    'Kết thúc bằng báo cáo ngắn tiếng Việt: top chỗ tốn token, đã tối ưu gì (file), đề xuất người dùng tự làm, ước tính tiết kiệm.',
+  ].filter(Boolean).join('\n');
+}
+
 function buildDoctorPrompt(body, backupDir) {
+  if (body.optimize) return buildOptimizePrompt(body, backupDir);
   const errors = (Array.isArray(body.errors) ? body.errors : [String(body.errors || '')]).slice(0, 10);
   return [
     'Bạn là TOOL DOCTOR của ứng dụng AI Dev Team. Làm đúng quy trình trong CLAUDE.md của thư mục này.',

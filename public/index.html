@@ -37,6 +37,8 @@
           title="Build và chạy dự án bằng Docker (MySQL + Backend + Frontend)">🐳 Docker</button>
   <button id="btnDoctor" class="text-sm px-3 py-2 rounded-lg border border-violet-300 text-violet-700 hover:bg-violet-50"
           title="Công cụ chạy không đúng? Mô tả lỗi để Tool Doctor tự điều tra và sửa">🛠 Báo lỗi công cụ</button>
+  <button id="btnOptimize" class="text-sm px-3 py-2 rounded-lg border border-violet-300 text-violet-700 hover:bg-violet-50"
+          title="Tool Doctor rà log các lượt chạy, tìm việc lặp / chỗ tốn token và tối ưu (không giảm chất lượng)">📉 Tối ưu token</button>
   <div class="relative">
     <button id="btnUserMenu" class="flex items-center gap-2 text-sm pl-2 pr-3 py-1.5 rounded-lg border border-slate-300 hover:bg-slate-100" aria-haspopup="true">
       <span class="w-7 h-7 rounded-full bg-slate-200 grid place-items-center">👤</span>
@@ -593,6 +595,10 @@ function handle(ev) {
     case 'gate_retry':
       addActivity(who, `🚦 Kiểm tra tự động chưa đạt, trả lại cho ${AGENTS[ev.agent]?.label || ev.agent} sửa (lần ${ev.attempt}/${ev.max}): ${ev.problems.join(' · ')}`, 'error');
       break;
+    case 'usage_hint':
+      addNotice(`📉 Lượt vừa chạy có dấu hiệu tốn token:<ul class="list-disc pl-5 mt-1">${ev.findings.map(f => `<li>${esc(f)}</li>`).join('')}</ul>
+        <button class="btn-optimize mt-2 text-sm px-3 py-1 rounded-full border border-violet-300 text-violet-700 hover:bg-violet-50">📉 Cho Tool Doctor tối ưu</button>`, 'error');
+      break;
     case 'checkpoint':
       addActivity(who, `💾 Checkpoint ${ev.id}: ${ev.label}`);
       break;
@@ -749,7 +755,9 @@ async function runDoctor(payload) {
   if (st.busy) return;
   st.lastBlock = null;
   setStep('doctor', 'run');
-  addText('doctor', payload.manual
+  addText('doctor', payload.optimize
+    ? 'Mình sẽ phân tích log các lượt chạy gần đây, tìm việc lặp và chỗ tốn token, rồi tối ưu những gì an toàn. Có sao lưu trước khi sửa.'
+    : payload.manual
     ? 'Đã nhận báo lỗi. Mình sẽ đọc log, tìm nguyên nhân và sửa công cụ.'
     : 'Mình sẽ điều tra lỗi vừa xảy ra và tự sửa công cụ. Có sao lưu trước khi sửa.');
   await runJob('doctor', '/api/doctor', payload);
@@ -760,6 +768,7 @@ function setBusy(b) {
   $('btnSend').classList.toggle('hidden', b);
   $('btnStop').classList.toggle('hidden', !b);
   $('btnDoctor').disabled = b;
+  if ($('btnOptimize')) $('btnOptimize').disabled = b;
   $('btnDocker').disabled = b;
   $('input').disabled = b;
   const doc = st.runKind === 'doctor';
@@ -1080,6 +1089,8 @@ document.addEventListener('click', e => {
     runJob('run', '/api/run', { message: st.routedText, mode: 'feature', force: true });
     return;
   }
+  const bo = e.target.closest('.btn-optimize');
+  if (bo) { bo.remove(); startOptimize(); return; }
   const bd = e.target.closest('.btn-doctor');
   if (bd && st.lastToolError) { bd.remove(); runDoctor({ errors: st.lastToolError.errors, log: st.lastToolError.log }); }
   const f = e.target.closest('.file'); if (f) openFile(f.dataset.p);
@@ -1100,6 +1111,14 @@ $('btnNew').onclick = () => {
   renderPipeline(); save();
 };
 $('btnRefresh').onclick = loadTree;
+function startOptimize() {
+  if (st.busy) return alert('Đang có việc chạy. Hãy đợi xong hoặc bấm Dừng.');
+  const note = prompt('Tool Doctor sẽ phân tích ~15 lượt chạy gần nhất và tối ưu token.\nGhi chú thêm (không bắt buộc), ví dụ: "backend tốn nhiều", "hay chạm giới hạn tuần":', '');
+  if (note === null) return;
+  hideEmpty(); addUser('📉 Tối ưu token' + (note ? ': ' + note : ''));
+  runDoctor({ optimize: true, manual: true, note, last: 15, errors: [] });
+}
+$('btnOptimize').onclick = startOptimize;
 $('btnDoctor').onclick = () => {
   if (st.busy) return alert('Đang có việc chạy. Hãy đợi xong hoặc bấm Dừng.');
   $('doctorDlg').classList.remove('hidden');

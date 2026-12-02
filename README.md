@@ -114,6 +114,15 @@ Tester test → có bug ─► Leader: root cause + giao đúng người ─► 
   ```
   Tắt: `GIT_CHECKPOINT=off`.
 
+## 📉 Tối ưu token
+- Nút **📉 Tối ưu token**: Tool Doctor chạy `analyze-usage.js` trên ~15 lượt gần nhất (chi phí theo agent/bước, đọc file lặp,
+  lệnh lỗi lặp, output quá dài, bị chặn, kiểm tra tự động trả lại, câu ngắn bị chạy cả quy trình...), rồi tối ưu vai trò/prompt/router
+  có số liệu chứng minh, **không** giảm chất lượng (không tắt kiểm tra, không bớt test). Kết quả ở `logs/optimize-report.md`.
+- Sau mỗi lượt chạy, app tự phân tích nhanh (không tốn token); có lãng phí mức cao thì hiện gợi ý kèm nút cho Doctor tối ưu.
+- Tự xem số liệu: `node analyze-usage.js --last 20` → `logs/usage-report.md`.
+- **Làm mới session**: session của một agent quá `CONTEXT_RESET_TOKENS` (mặc định 120k) thì bước sau mở session mới, đọc lại tài liệu
+  thay vì kéo cả lịch sử hội thoại (mỗi lượt đỡ đọc lại hàng trăm nghìn token).
+
 ## Cập nhật bộ agent (template)
 - Khi khởi động, app đồng bộ `template\` vào `<WORKSPACE>\.claude\` và `CLAUDE.md`:
   file bạn **chưa sửa** được cập nhật bản mới; file bạn **đã tự sửa** được giữ nguyên, bản mới đặt ở
@@ -178,6 +187,7 @@ router.js              phân loại yêu cầu trước khi chạy cả đội
 guard.js               chặn lệnh nguy hiểm / ghi ngoài thư mục dự án
 template-sync.js       đồng bộ template vào WORKSPACE, giữ file bạn đã sửa
 auth.js                đăng nhập, phiên, passkey, quản lý user
+analyze-usage.js       phân tích log → báo cáo token, việc lặp, đề xuất tối ưu
 tokens.js              nhiều Claude token, mã hoá, tự chuyển khi hỏng
 public/                index.html (chat), login.html, passkey.js, vendor/ (Tailwind)
 template/              bộ agent, tự chép vào WORKSPACE nếu chưa có

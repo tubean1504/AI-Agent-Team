@@ -31,7 +31,7 @@ function slugify(text) {
 
 module.exports = function createPipeline({
   workspace, templateDir, maxRounds = 10, deploy = true,
-  gate = 'strict', gateRetries = 1, gateTimeoutMin = 10, reopenLimit = 3,
+  gate = 'strict', gateRetries = 1, gateTimeoutMin = 10, reopenLimit = 3, contextReset = 120000,
 }) {
   // maxRounds = 0 → không giới hạn số vòng (vẫn có chốt bug bị mở lại quá reopenLimit lần)
   const roundCap = st => (st.roundLimit ?? (maxRounds > 0 ? maxRounds : Infinity));
@@ -221,8 +221,10 @@ module.exports = function createPipeline({
   function buildPrompt(st, agent, key, body) {
     const dir = relDir(st.slug);
     const first = !st.sessions[agent];
+    const renewed = first && st.resets?.[agent];
     return [
       first ? `# VAI TRÒ CỦA BẠN (${LABEL[agent]})\n\n${roleText(agent)}\n\n---\n` : '',
+      renewed ? `(SESSION MỚI để tiết kiệm token) Bạn đã làm các bước trước của tính năng này trong session cũ; mọi kết quả đã nằm trong tài liệu ở ${dir}/ và trong code. Chỉ đọc lại những file cần cho bước này (đọc theo đoạn/Grep khi file lớn), không đọc lại toàn bộ dự án.\n` : '',
       `# NHIỆM VỤ: bước "${key}"${st.round ? ` (vòng sửa lỗi ${st.round}${capText(st)})` : ''}`,
       `Vai trò: ${agent} · Thư mục tài liệu: ${dir}/`,
       st.resumed ? '\n(TIẾP TỤC) Lần trước bước này bị gián đoạn. Kiểm tra những gì đã có rồi làm nốt, không làm lại từ đầu.\n' : '',
@@ -238,11 +240,22 @@ module.exports = function createPipeline({
     if (st.completed[doneKey]) { finish('skip'); return; }
     finish('run');
     if (ctx.checkpoint) ctx.checkpoint(`trước ${key}/${agent}${st.round ? ` vòng ${st.round}` : ''} · ${st.slug}`);
+    // Tối ưu token: session đã quá lớn → mở session mới cho bước này (tài liệu bàn giao đủ để làm tiếp)
+    st.ctx = st.ctx || {};
+    if (contextReset > 0 && st.sessions[agent] && (st.ctx[agent] || 0) > contextReset) {
+      ctx.send({ type: 'note', agent, text: `♻️ Session của ${LABEL[agent]} đã ~${Math.round(st.ctx[agent] / 1000)}k token, mở session mới cho bước này để tiết kiệm token (đọc lại tài liệu cần thiết).` });
+      st.resets = st.resets || {};
+      st.resets[agent] = (st.resets[agent] || 0) + 1;
+      st.sessions[agent] = null;
+      st.ctx[agent] = 0;
+      save(st);
+    }
     const startedAt = Date.now();
     let prompt = buildPrompt(st, agent, key, body);
     for (let attempt = 0; ; attempt++) {
       const r = await ctx.runAgent({ agent, sessionId: st.sessions[agent], prompt, extraArgs: ['--disallowedTools', 'Task'] });
       if (r.sessionId) st.sessions[agent] = r.sessionId;
+      if (r.ctxTokens) st.ctx[agent] = r.ctxTokens;
       save(st);
       if (r.stopped) { finish('error'); throw new StageError('Đã dừng theo yêu cầu'); }
       if (!r.ok) { finish('error'); throw new StageError(`${LABEL[agent]} dừng giữa chừng ở bước "${title}"`); }

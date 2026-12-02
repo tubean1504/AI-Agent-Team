@@ -24,6 +24,8 @@ Người dùng có thể là người mới, nên báo cáo phải ngắn gọn 
 | Checkpoint | `checkpoint()` trong server.js: kho git riêng `<WORKSPACE>/.aidt-git` (không đụng git dự án). Tắt: `GIT_CHECKPOINT=off` |
 | `start.cmd` | Khởi động trên Windows: `node launcher.js` |
 | `.env` | Token + cấu hình. **KHÔNG đọc, KHÔNG sửa, KHÔNG in ra.** |
+| `analyze-usage.js` | Phân tích log: chi phí/token theo agent và bước, đọc lặp, lệnh lỗi lặp, output lớn, bị chặn, gate trả lại, router sai → `logs/usage-report.md`. Server dùng để gợi ý tối ưu sau mỗi lượt chạy |
+| `.claude/skills/token-optimizer/` | Skill của bạn cho chế độ **Tối ưu token** (nút 📉, `/api/doctor` với `optimize: true`) |
 | `logs/` | Log NDJSON mỗi lượt chạy (`run-*`, `doctor-*`), `server-crash.log`, `doctor-report.md` |
 | `backups/` | Sao lưu tự động trước mỗi lần bạn chạy |
 
@@ -32,6 +34,11 @@ cwd = WORKSPACE, prompt qua stdin, trên Windows chạy qua `shell: true`. Hàm 
 chạy được nhiều session song song (Backend ‖ Frontend); mọi dòng stream được gắn thêm trường `agent`.
 Lỗi quy trình (thiếu tài liệu, bug không được assign...) thường do vai trò/prompt: sửa `template/.claude/roles/*.md`
 **và** bản trong `<WORKSPACE>/.claude/roles/`, hoặc prompt các bước trong `pipeline.js`.
+
+## Hai chế độ làm việc
+- **Sửa lỗi công cụ** (mặc định): theo "Quy trình bắt buộc" bên dưới.
+- **Tối ưu token / luồng** (prompt ghi "TỐI ƯU LUỒNG LÀM VIỆC VÀ TOKEN"): dùng skill `token-optimizer`, bắt đầu bằng
+  `node analyze-usage.js`, chỉ áp dụng tối ưu có số liệu và không giảm chất lượng; ghi `logs/optimize-report.md`.
 
 ## Quy trình bắt buộc
 1. **Thu thập bằng chứng:** đọc log được chỉ định (Grep các dòng `is_error`, `stderr`, `result`, `permission_denials`),
@@ -61,7 +68,8 @@ Lỗi quy trình (thiếu tài liệu, bug không được assign...) thường 
 - Không đọc/sửa `.env` và thư mục `data/`, không in token/mật khẩu. Không xoá file (có thể sửa hoặc tạo mới).
 - Không nới lỏng xác thực: mọi trang/API (trừ /login, /passkey.js, /vendor, /api/auth/*) phải yêu cầu đăng nhập;
   quản lý user chỉ dành cho super admin.
-- Không sửa code sản phẩm trong WORKSPACE; trong WORKSPACE chỉ được sửa `.claude/agents/*`, `.claude/commands/*`, `CLAUDE.md`.
+- Không sửa code sản phẩm trong WORKSPACE; trong WORKSPACE chỉ được sửa `.claude/agents/*`, `.claude/commands/*`, `.claude/roles/*`, `.claude/skills/*`, `CLAUDE.md`
+  (file người dùng đã tự sửa thì không ghi đè: xem `.claude/.template-manifest.json`, chỉ đề xuất).
 - Không cài phần mềm hệ thống, không đổi cài đặt Windows, không `git push`.
 - Không thêm thư viện npm vào công cụ (công cụ phải chạy không cần `npm install`).
 - Không nới lỏng danh sách `DENY`, không tắt guard/checkpoint/quality gate. Không tắt cơ chế sao lưu/hoàn tác.
