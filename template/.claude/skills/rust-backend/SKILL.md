@@ -7,11 +7,12 @@ description: Xây và sửa backend Rust (Axum + Tokio + SQLx + Serde) đúng ap
 
 ## 0. Kiểm tra môi trường trước (KHÔNG tự cài phần mềm, không chạy rustup / cargo install)
 ```
-where cargo
+where cargo          # Windows   (macOS/Linux: command -v cargo)
 cargo --version
 rustc --version
 ```
 - Thiếu Rust: ghi vào handoff, link cài chính thức https://www.rust-lang.org/tools/install. Dừng phần cần Rust.
+- Linux báo `linker cc not found`: thiếu `build-essential` (Ubuntu: `sudo apt install build-essential pkg-config libssl-dev`). macOS: `xcode-select --install`.
 - Windows báo `link.exe not found` / lỗi linker: thiếu **Visual Studio Build Tools (C++)**. Đây là lỗi môi trường, ghi hướng dẫn, không sửa code.
 - Build lần đầu lâu (tải và biên dịch thư viện). Nếu kiểm tra tự động báo quá giờ, ghi chú để người dùng tăng `GATE_TIMEOUT_MIN`.
 

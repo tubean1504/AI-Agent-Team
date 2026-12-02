@@ -10,16 +10,6 @@ if errorlevel 1 (
   exit /b 1
 )
 
-if not exist ".env" (
-  copy ".env.example" ".env" >nul
-  echo Da tao file .env. Hay dien CLAUDE_CODE_OAUTH_TOKEN vao file vua mo, luu lai, roi chay lai start.cmd
-  notepad ".env"
-  exit /b 0
-)
-
-rem Khi tu khoi dong cung Windows (/autostart): khong tu mo trinh duyet
-if /i not "%~1"=="/autostart" (
-  start "" /b cmd /c "timeout /t 2 >nul & start "" http://localhost:3000"
-)
-node launcher.js
-pause
+rem Logic khoi dong chung cho moi he dieu hanh nam trong start.js
+node start.js %*
+if errorlevel 1 pause

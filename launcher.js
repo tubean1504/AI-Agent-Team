@@ -50,7 +50,7 @@ function start() {
   });
 }
 
-for (const sig of ['SIGINT', 'SIGTERM']) {
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
   process.on(sig, () => { if (child) child.kill(sig); process.exit(0); });
 }
 start();

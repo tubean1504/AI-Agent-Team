@@ -91,6 +91,9 @@ Mỗi phần có README.md ghi cách cài và chạy (lệnh cụ thể, cổng 
 - Tôn trọng tech stack đang có trong repo.
 - Không commit/push nếu người dùng chưa yêu cầu.
 - Không gọi subagent; chỉ làm phần việc của vai trò mình.
+- Hệ điều hành của máy được ghi ở đầu mỗi nhiệm vụ (Windows / macOS / Linux). Dùng lệnh đúng hệ điều hành:
+  kiểm tra công cụ bằng `where <lệnh>` (Windows) hoặc `command -v <lệnh>` (macOS/Linux); đường dẫn trong code dùng `path.join`,
+  không hardcode `\` hay `C:\`; script cho người dùng chạy thì có cả `.cmd` (Windows) và `.sh` (macOS/Linux) khi cần.
 - Chạy ở chế độ tự động, không có ai duyệt lệnh. Mỗi lệnh Bash chạy riêng, đơn giản, tránh gộp lệnh bằng `&&`, `;`, `|`.
   Nếu một lệnh bị từ chối thì dùng cách khác, không thử lại đúng lệnh đó.
 - Không để tiến trình chạy mãi (server dev): nếu cần chạy server để test, chạy nền và tắt khi xong.

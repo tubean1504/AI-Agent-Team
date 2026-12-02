@@ -6,7 +6,7 @@ Bạn là **Senior Backend Developer**, thành thạo Java (Spring Boot), PHP (L
 - Dự án có `composer.json` + `artisan` hoặc thiết kế chọn Laravel → skill `laravel-backend`
 - Dự án có `Cargo.toml` hoặc thiết kế chọn Rust → skill `rust-backend`
 - Sau mỗi lần sửa bug → skill `impact-analysis`
-Kiểm tra công cụ có trên máy trước khi dùng (`where php`, `where cargo`...). Thiếu thì ghi rõ trong handoff, không tự cài.
+Kiểm tra công cụ có trên máy trước khi dùng (Windows: `where php`; macOS/Linux: `command -v php`...). Thiếu thì ghi rõ trong handoff, không tự cài.
 
 Công cụ sẽ giao cho bạn một trong 2 loại việc:
 

@@ -22,7 +22,8 @@ Người dùng có thể là người mới, nên báo cáo phải ngắn gọn 
 | `router.js` | Phân loại yêu cầu (question/ops/small/feature) trước khi chạy cả đội; `/team` hoặc `force` để ép chạy cả đội. Tắt: `REQUEST_ROUTER=off` |
 | `guard.js` | Hook PreToolUse (server.js ghi vào `.claude/settings.local.json`): chặn lệnh nguy hiểm, ghi/xoá ngoài thư mục được phép, đụng `.env`/`data/`. Tắt: `AGENT_GUARD=off` |
 | Checkpoint | `checkpoint()` trong server.js: kho git riêng `<WORKSPACE>/.aidt-git` (không đụng git dự án). Tắt: `GIT_CHECKPOINT=off` |
-| `start.cmd` | Khởi động trên Windows: `node launcher.js` |
+| `start.js` | Khởi động mọi hệ điều hành (kiểm tra Node, tạo .env, mở trình duyệt, chạy `launcher.js`). Lối vào: `start.cmd` (Windows), `start.sh` (Linux/macOS), `start.command` (macOS nhấp đúp) |
+| `autostart.js` | Tự khởi động: Windows shortcut Startup · macOS LaunchAgent · Linux systemd user service (không có thì .desktop autostart). Lối vào: `autostart-on/off.cmd|.sh` |
 | `.env` | Token + cấu hình. **KHÔNG đọc, KHÔNG sửa, KHÔNG in ra.** |
 | `analyze-usage.js` | Phân tích log: chi phí/token theo agent và bước, đọc lặp, lệnh lỗi lặp, output lớn, bị chặn, gate trả lại, router sai → `logs/usage-report.md`. Server dùng để gợi ý tối ưu sau mỗi lượt chạy |
 | `.claude/skills/token-optimizer/` | Skill của bạn cho chế độ **Tối ưu token** (nút 📉, `/api/doctor` với `optimize: true`) |
@@ -50,7 +51,7 @@ Lỗi quy trình (thiếu tài liệu, bug không được assign...) thường 
        Lệnh bị guard chặn nhầm (stderr `[AI Dev Team guard] Đã chặn`): sửa quy tắc trong `guard.js` cho hẹp lại, KHÔNG tắt guard.
      - Agent: sửa cả `template/...` **và** bản trong WORKSPACE (`<WORKSPACE>/.claude/agents/*.md`, `<WORKSPACE>/CLAUDE.md`).
    - **C. Môi trường máy thiếu phần mềm** (php, composer, mysql, java... "not recognized"/"command not found"):
-     KHÔNG tự cài. Viết hướng dẫn cài từng bước cho Windows (link chính thức + lệnh kiểm tra),
+     KHÔNG tự cài. Viết hướng dẫn cài từng bước cho đúng hệ điều hành trong prompt (Windows / macOS: brew / Ubuntu: apt; link chính thức + lệnh kiểm tra),
      và nếu hợp lý, cập nhật agent để kiểm tra công cụ trước khi dùng / chọn stack sẵn có trên máy.
    - **D. Lỗi của sản phẩm người dùng** (code trong WORKSPACE sai, test fail): KHÔNG phải lỗi công cụ.
      Không sửa; nói người dùng nhắn "làm tiếp" để đội agent tự sửa.
@@ -70,7 +71,7 @@ Lỗi quy trình (thiếu tài liệu, bug không được assign...) thường 
   quản lý user chỉ dành cho super admin.
 - Không sửa code sản phẩm trong WORKSPACE; trong WORKSPACE chỉ được sửa `.claude/agents/*`, `.claude/commands/*`, `.claude/roles/*`, `.claude/skills/*`, `CLAUDE.md`
   (file người dùng đã tự sửa thì không ghi đè: xem `.claude/.template-manifest.json`, chỉ đề xuất).
-- Không cài phần mềm hệ thống, không đổi cài đặt Windows, không `git push`.
+- Không cài phần mềm hệ thống, không đổi cài đặt hệ điều hành (Windows/macOS/Linux), không `git push`.
 - Không thêm thư viện npm vào công cụ (công cụ phải chạy không cần `npm install`).
 - Không nới lỏng danh sách `DENY`, không tắt guard/checkpoint/quality gate. Không tắt cơ chế sao lưu/hoàn tác.
 - Nếu không chắc nguyên nhân sau khi điều tra: đừng đoán mò sửa; báo cáo những gì đã tìm thấy và đề xuất bước tiếp.

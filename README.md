@@ -4,31 +4,47 @@
 tự phân tích, viết code, ghép, kiểm thử và báo tiến độ trực tiếp. Nếu chính công cụ gặp lỗi,
 **Tool Doctor** tự điều tra và sửa. Có màn hình đăng nhập (mật khẩu hoặc passkey) và quản lý người dùng.
 
-## Cần có
-- Node.js 18 trở lên (https://nodejs.org)
-- Claude Code đã cài, `claude --version` chạy được
+## Cần có (Windows, macOS, Linux/Ubuntu)
+- Node.js 18 trở lên (https://nodejs.org · macOS: `brew install node` · Ubuntu: NodeSource hoặc `nvm`)
+- Claude Code đã cài, `claude --version` chạy được (https://docs.claude.com/en/docs/claude-code/setup)
 - Token lấy bằng `claude setup-token`
+- Nên có: Git (checkpoint), Docker (chạy dự án bằng Docker)
 
-## Chạy lần đầu (Windows)
-1. Giải nén, ví dụ vào `D:\ai-dev-team-app`.
-2. Nhấp đúp **start.cmd**. Lần đầu nó tạo file `.env` và mở Notepad.
-3. Dán token vào `CLAUDE_CODE_OAUTH_TOKEN=` (tuỳ chọn: `WORKSPACE=` là thư mục project của bạn). Lưu lại.
-4. Nhấp đúp **start.cmd** lần nữa. Cửa sổ đen in ra **tài khoản super admin mặc định**:
+## Chạy lần đầu
+| | Windows | macOS | Linux / Ubuntu |
+|---|---|---|---|
+| Khởi động | Nhấp đúp **start.cmd** | Nhấp đúp **start.command** (hoặc `bash start.sh` trong Terminal) | `bash start.sh` |
+| Máy không màn hình | | | `bash start.sh --no-browser` |
+
+1. Chạy lệnh khởi động. Lần đầu nó tạo file `.env` và mở trình soạn thảo (Linux không màn hình: `nano .env`).
+2. Dán token vào `CLAUDE_CODE_OAUTH_TOKEN=` (tuỳ chọn: `WORKSPACE=` là thư mục project của bạn). Lưu lại.
+3. Chạy lệnh khởi động lần nữa. Cửa sổ dòng lệnh in ra **tài khoản super admin mặc định**:
    ```
    ★ Đã tạo SUPER ADMIN mặc định
      Tên đăng nhập: admin
      Mật khẩu:      xxxxxxxxxx
    ```
-   Mật khẩu này cũng được lưu ở `data\admin-initial-password.txt` (file tự xoá sau khi bạn đổi mật khẩu).
-5. Trình duyệt mở **http://localhost:3000**. Đăng nhập bằng `admin` và mật khẩu trên, rồi đổi mật khẩu theo yêu cầu.
+   Mật khẩu này cũng được lưu ở `data/admin-initial-password.txt` (file tự xoá sau khi bạn đổi mật khẩu).
+4. Trình duyệt mở **http://localhost:3000**. Đăng nhập bằng `admin` và mật khẩu trên, rồi đổi mật khẩu theo yêu cầu.
 
-## Tự khởi động cùng Windows
-- **Bật:** nhấp đúp `autostart-on.cmd`. Từ lần đăng nhập Windows sau, app tự chạy (cửa sổ thu nhỏ ở Taskbar,
-  không tự mở trình duyệt). Muốn dùng thì mở `http://localhost:3000`.
-- **Tắt:** nhấp đúp `autostart-off.cmd`.
-- Nếu app đang chạy mà bạn mở thêm `start.cmd`, cửa sổ mới chỉ báo "đã đang chạy" rồi thoát, không chạy trùng.
-- Làm thủ công: nhấn `Win + R`, gõ `shell:startup`, Enter. Tạo shortcut tới `start.cmd` trong thư mục vừa mở,
-  điền thêm `/autostart` vào ô Target, và đặt Run = Minimized.
+- macOS lần đầu nhấp đúp `start.command` có thể bị chặn "không xác định nhà phát triển": chuột phải → **Open**,
+  hoặc chạy `chmod +x start.command start.sh` rồi thử lại.
+- **Máy chủ Ubuntu từ xa**: app chỉ nghe trên máy chủ (`127.0.0.1`). Trên máy bạn chạy
+  `ssh -L 3000:localhost:3000 <user>@<máy-chủ>` rồi mở http://localhost:3000 (passkey vẫn dùng được).
+  Có thể đặt `HOST=0.0.0.0` để mở ra mạng nhưng không khuyến khích (passkey không dùng được qua http).
+
+## Tự khởi động cùng máy
+| | Bật | Tắt | Cơ chế |
+|---|---|---|---|
+| Windows | nhấp đúp `autostart-on.cmd` | `autostart-off.cmd` | Shortcut trong thư mục Startup, cửa sổ thu nhỏ |
+| macOS | `bash autostart-on.sh` | `bash autostart-off.sh` | LaunchAgent `~/Library/LaunchAgents/com.aidevteam.app.plist`, log ở `logs/autostart.log` |
+| Linux | `bash autostart-on.sh` | `bash autostart-off.sh` | systemd user service `ai-dev-team` (log: `journalctl --user -u ai-dev-team -f`); không có systemd thì dùng Autostart của màn hình |
+
+- Kiểm tra trạng thái: `node autostart.js status`.
+- Ubuntu server chạy cả khi chưa ai đăng nhập: `sudo loginctl enable-linger $USER` (một lần).
+- Khi tự khởi động, app không tự mở trình duyệt. Muốn dùng thì mở `http://localhost:3000`.
+- Nếu app đang chạy mà bạn chạy thêm lệnh khởi động, lần chạy mới chỉ báo "đã đang chạy" rồi thoát, không chạy trùng.
+- Đổi đường dẫn Node/Claude (vd cài lại bằng nvm): chạy lại `autostart-on` để cập nhật PATH đã lưu.
 
 ## Đăng nhập & người dùng
 | Chức năng | Ai dùng được | Ở đâu |
@@ -42,7 +58,7 @@ tự phân tích, viết code, ghép, kiểm thử và báo tiến độ trực 
 - Đăng nhập sai 5 lần sẽ bị khoá 5 phút. Phiên đăng nhập kéo dài 7 ngày; đổi mật khẩu sẽ đăng xuất các phiên cũ.
 - Passkey chỉ hoạt động khi mở bằng **http://localhost:3000** (không dùng 127.0.0.1).
 - Hệ thống luôn phải còn ít nhất 1 Super Admin.
-- **Quên mật khẩu admin:** tắt server, đổi tên file `data\users.json`, rồi chạy lại `start.cmd`.
+- **Quên mật khẩu admin:** tắt server, đổi tên file `data/users.json`, rồi chạy lại lệnh khởi động.
   Một admin mới sẽ được tạo (danh sách user cũ nằm trong file đã đổi tên).
 
 ## Quy trình đội agent
@@ -177,8 +193,10 @@ Tester test → có bug ─► Leader: root cause + giao đúng người ─► 
 
 ## Cấu trúc
 ```
-start.cmd              khởi động (node launcher.js)
-autostart-on/off.cmd   bật/tắt tự khởi động cùng Windows
+start.cmd / start.sh / start.command   khởi động (Windows / Linux, macOS / macOS nhấp đúp) → start.js
+start.js               khởi động chung: kiểm tra Node, tạo .env, mở trình duyệt, chạy launcher.js
+autostart.js           bật/tắt tự khởi động (Windows Startup / macOS LaunchAgent / Linux systemd)
+autostart-on/off.cmd|.sh   lối vào cho autostart.js
 launcher.js            giữ server luôn chạy, khởi động lại sau khi sửa
 server.js              máy chủ, chạy các session Claude, Tool Doctor, checkpoint
 pipeline.js            điều phối quy trình đội agent (session riêng, kiểm tra tự động, vòng sửa lỗi)

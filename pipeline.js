@@ -32,6 +32,7 @@ function slugify(text) {
 module.exports = function createPipeline({
   workspace, templateDir, maxRounds = 10, deploy = true,
   gate = 'strict', gateRetries = 1, gateTimeoutMin = 10, reopenLimit = 3, contextReset = 120000,
+  osLabel = { win32: 'Windows', darwin: 'macOS', linux: 'Linux' }[process.platform] || process.platform,
 }) {
   // maxRounds = 0 → không giới hạn số vòng (vẫn có chốt bug bị mở lại quá reopenLimit lần)
   const roundCap = st => (st.roundLimit ?? (maxRounds > 0 ? maxRounds : Infinity));
@@ -226,7 +227,7 @@ module.exports = function createPipeline({
       first ? `# VAI TRÒ CỦA BẠN (${LABEL[agent]})\n\n${roleText(agent)}\n\n---\n` : '',
       renewed ? `(SESSION MỚI để tiết kiệm token) Bạn đã làm các bước trước của tính năng này trong session cũ; mọi kết quả đã nằm trong tài liệu ở ${dir}/ và trong code. Chỉ đọc lại những file cần cho bước này (đọc theo đoạn/Grep khi file lớn), không đọc lại toàn bộ dự án.\n` : '',
       `# NHIỆM VỤ: bước "${key}"${st.round ? ` (vòng sửa lỗi ${st.round}${capText(st)})` : ''}`,
-      `Vai trò: ${agent} · Thư mục tài liệu: ${dir}/`,
+      `Vai trò: ${agent} · Thư mục tài liệu: ${dir}/ · Máy: ${osLabel} (dùng lệnh phù hợp hệ điều hành này)`,
       st.resumed ? '\n(TIẾP TỤC) Lần trước bước này bị gián đoạn. Kiểm tra những gì đã có rồi làm nốt, không làm lại từ đầu.\n' : '',
       body,
       '',

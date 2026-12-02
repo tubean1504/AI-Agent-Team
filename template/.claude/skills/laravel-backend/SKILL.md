@@ -7,13 +7,13 @@ description: Xây và sửa backend PHP Laravel (REST API, Eloquent, migration/s
 
 ## 0. Kiểm tra môi trường trước (KHÔNG tự cài phần mềm)
 ```
-where php
-where composer
+where php            # Windows   (macOS/Linux: command -v php)
+where composer       # Windows   (macOS/Linux: command -v composer)
 php -v                      # cần PHP >= 8.2
 php -m                      # cần: pdo_mysql, mbstring, openssl, fileinfo, tokenizer, xml, ctype, curl; test cần pdo_sqlite
 ```
 Thiếu PHP/Composer/extension: **dừng phần cần công cụ đó**, ghi rõ vào handoff (thiếu gì, link cài chính thức:
-https://windows.php.net/download, https://getcomposer.org/download/) để người dùng cài. Không đổi sang stack khác nếu Leader chưa đồng ý.
+Windows: https://windows.php.net/download · macOS: `brew install php composer` · Ubuntu: `sudo apt install php-cli php-mbstring php-xml php-mysql php-sqlite3 php-curl unzip` + https://getcomposer.org/download/) để người dùng cài. Không đổi sang stack khác nếu Leader chưa đồng ý.
 
 ## 1. Dự án mới / dự án có sẵn
 - Có sẵn: đọc `composer.json` (phiên bản Laravel, gói đã dùng), `routes/api.php`, `app/`, `database/`. **Theo đúng quy ước đang có.**

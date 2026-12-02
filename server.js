@@ -37,6 +37,18 @@ const GUARD = (process.env.AGENT_GUARD || 'on').toLowerCase() !== 'off';
 const GIT_CHECKPOINT = (process.env.GIT_CHECKPOINT || 'on').toLowerCase() !== 'off';
 const DOCKER_BIN = process.env.DOCKER_BIN || 'docker';
 const IS_WIN = process.platform === 'win32';
+const OS_LABEL = { win32: 'Windows', darwin: 'macOS', linux: 'Linux' }[process.platform] || process.platform;
+const START_FILE = IS_WIN ? 'start.cmd' : 'start.sh';
+// Chỉ nghe trên máy này (mặc định). Máy chủ từ xa: nên dùng SSH tunnel; HOST=0.0.0.0 là mở ra mạng (tự chịu rủi ro).
+const HOST = process.env.HOST || '127.0.0.1';
+// Trên Linux/macOS các tiến trình con chạy trong nhóm riêng để "Dừng" tắt được cả cây (npm → node → ...)
+const DETACH = !IS_WIN;
+function killTree(child, signal = 'SIGTERM') {
+  if (!child || child.exitCode !== null) return;
+  if (IS_WIN) return execFile('taskkill', ['/pid', String(child.pid), '/T', '/F'], () => {});
+  try { process.kill(-child.pid, signal); } catch { try { child.kill(signal); } catch {} }
+  setTimeout(() => { if (child.exitCode === null) { try { process.kill(-child.pid, 'SIGKILL'); } catch {} } }, 5000).unref();
+}
 const LOGS = path.join(ROOT, 'logs');
 const BACKUPS = path.join(ROOT, 'backups');
 const RESTART_CODE = 42;
@@ -276,7 +288,7 @@ function startJob(res, { kind, user, run, onFinish, afterEnd }) {
     let authReason = null;
     let child;
     try {
-      child = spawn(q(CLAUDE_BIN), args, { cwd, env: tokens.envFor(tok), shell: IS_WIN, windowsHide: true });
+      child = spawn(q(CLAUDE_BIN), args, { cwd, env: tokens.envFor(tok), shell: IS_WIN, windowsHide: true, detached: DETACH });
     } catch (e) {
       errs.push(`[${agent}] Không chạy được Claude Code: ${e.message}`);
       return resolve({ ok: false, sessionId, errs });
@@ -357,7 +369,7 @@ function startJob(res, { kind, user, run, onFinish, afterEnd }) {
   const runCmd = (cmd, args, { agent = 'devops', cwd = WORKSPACE } = {}) => new Promise(resolve => {
     if (job.stopped) return resolve({ code: null, stopped: true });
     let child;
-    try { child = spawn(cmd, args, { cwd, env: process.env, windowsHide: true }); }
+    try { child = spawn(cmd, args, { cwd, env: process.env, windowsHide: true, detached: DETACH }); }
     catch (e) { send({ type: 'docker_log', agent, text: e.message, error: true }); return resolve({ code: -1 }); }
     job.children.add(child);
     const onData = d => { for (const line of String(d).split(/\r?\n/)) if (line.trim()) send({ type: 'docker_log', agent, text: line.slice(0, 500) }); };
@@ -372,7 +384,7 @@ function startJob(res, { kind, user, run, onFinish, afterEnd }) {
   const exec = (command, { cwd = WORKSPACE, timeoutMs = 600000, env = {} } = {}) => new Promise(resolve => {
     if (job.stopped) return resolve({ code: null, stopped: true, out: '' });
     let child, out = '', timedOut = false;
-    try { child = spawn(command, { cwd, env: { ...process.env, ...env }, shell: true, windowsHide: true }); }
+    try { child = spawn(command, { cwd, env: { ...process.env, ...env }, shell: true, windowsHide: true, detached: DETACH }); }
     catch (e) { return resolve({ code: -1, out: e.message }); }
     job.children.add(child);
     const add = d => { out += d; if (out.length > 200000) out = out.slice(-100000); };
@@ -380,7 +392,7 @@ function startJob(res, { kind, user, run, onFinish, afterEnd }) {
     child.stderr.on('data', add);
     const timer = setTimeout(() => {
       timedOut = true;
-      if (IS_WIN) execFile('taskkill', ['/pid', String(child.pid), '/T', '/F'], () => {}); else child.kill('SIGTERM');
+      killTree(child);
     }, timeoutMs);
     child.on('error', e => { out += `\n${e.message}`; });
     child.on('close', code => { clearTimeout(timer); job.children.delete(child); resolve({ code: timedOut ? -1 : code, out, timedOut, stopped: job.stopped }); });
@@ -424,11 +436,7 @@ function startJob(res, { kind, user, run, onFinish, afterEnd }) {
 function stopJob(job) {
   if (!job) return;
   job.stopped = true;
-  for (const child of job.children) {
-    if (child.exitCode !== null) continue;
-    if (IS_WIN) execFile('taskkill', ['/pid', String(child.pid), '/T', '/F'], () => {});
-    else child.kill('SIGTERM');
-  }
+  for (const child of job.children) killTree(child);
 }
 
 // ---------- đội agent ----------
@@ -484,7 +492,7 @@ function runTeam(res, body, user) {
 // ---------- Tool Doctor ----------
 const TOOL_JS = ['server.js', 'launcher.js', 'auth.js', 'pipeline.js', 'tokens.js', 'bugs.js', 'guard.js', 'router.js', 'template-sync.js', 'analyze-usage.js'];
 const usage = require('./analyze-usage');
-const BACKUP_ITEMS = [...TOOL_JS, 'start.cmd', 'CLAUDE.md', 'public', 'template', '.claude/agents', '.claude/skills'].filter((x, i, a) => a.indexOf(x) === i);
+const BACKUP_ITEMS = [...TOOL_JS, 'start.js', 'autostart.js', 'start.cmd', 'start.sh', 'CLAUDE.md', 'public', 'template', '.claude/agents', '.claude/skills'].filter((x, i, a) => a.indexOf(x) === i);
 const WATCH_SKIP = new Set(['node_modules', 'logs', 'backups', 'workspace', '.env', '.git', 'vendor', 'data']);
 
 function makeBackup() {
@@ -541,7 +549,7 @@ function buildDoctorPrompt(body, backupDir) {
     `- Log lượt chạy lỗi: ${body.log || '(không có)'}  (NDJSON, trong thư mục logs/)`,
     `- Thư mục dự án của đội agent (WORKSPACE): ${WORKSPACE}`,
     `- Bản sao lưu trước khi sửa: ${rel(backupDir)}`,
-    `- Hệ điều hành: ${process.platform} ${os.release()} · Node ${process.version}`,
+    `- Hệ điều hành: ${OS_LABEL} (${process.platform} ${os.release()}) · Node ${process.version} · khởi động bằng ${START_FILE}`,
     `- Claude Code: ${CLAUDE_BIN} · Quyền agent: ${PERMISSION_LEVEL} · Chạy qua launcher: ${UNDER_LAUNCHER ? 'có' : 'không'}`,
     '',
     'Kết thúc bằng báo cáo ngắn, tiếng Việt dễ hiểu cho người mới: Nguyên nhân · Đã sửa gì · Người dùng cần làm gì tiếp.',
@@ -597,7 +605,7 @@ function checkToken(id) {
   return new Promise(resolve => {
     let out = '', err = '', done = false;
     const child = spawn(q(CLAUDE_BIN), ['-p', '--output-format', 'json', '--max-turns', '1'],
-      { cwd: WORKSPACE, env: tokens.envFor(tok), shell: IS_WIN, windowsHide: true });
+      { cwd: WORKSPACE, env: tokens.envFor(tok), shell: IS_WIN, windowsHide: true, detached: DETACH });
     const finish = (ok, reason) => {
       if (done) return; done = true;
       clearTimeout(timer);
@@ -606,7 +614,7 @@ function checkToken(id) {
       resolve({ ok, reason: ok ? null : String(reason).slice(0, 300) });
     };
     const timer = setTimeout(() => {
-      if (IS_WIN) execFile('taskkill', ['/pid', String(child.pid), '/T', '/F'], () => {}); else child.kill('SIGTERM');
+      killTree(child);
       finish(false, 'Quá thời gian chờ (90 giây)');
     }, 90000);
     child.stdout.on('data', d => { out += d; });
@@ -789,6 +797,11 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
+// Tắt server (Ctrl+C, systemd/launchd stop): dừng luôn các session Claude và lệnh con đang chạy, không để sót tiến trình
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
+  process.on(sig, () => { try { stopJob(current); } catch {} setTimeout(() => process.exit(0), 300); });
+}
+
 process.on('uncaughtException', e => {
   try { fs.mkdirSync(LOGS, { recursive: true }); fs.appendFileSync(path.join(LOGS, 'server-crash.log'), `[${new Date().toISOString()}] ${e.stack}\n`); } catch {}
   console.error(e);
@@ -816,19 +829,22 @@ server.on('error', e => {
       probeOwnApp(own => {
         if (own && listenTries >= 3) {
           console.log('');
-          console.log(`  AI Dev Team đã đang chạy ở cổng ${PORT} (có thể đã tự khởi động cùng Windows).`);
+          console.log(`  AI Dev Team đã đang chạy ở cổng ${PORT} (có thể đã tự khởi động cùng máy).`);
           console.log(`  Mở trình duyệt vào http://localhost:${PORT} để dùng. Cửa sổ này có thể đóng.`);
           return process.exit(0);
         }
-        server.listen(PORT, '127.0.0.1');
+        server.listen(PORT, HOST);
       });
     }, 1000);
   }
   console.log('');
-  console.log(`  Cổng ${PORT} đang bị một chương trình khác dùng. Đổi PORT trong .env (vd PORT=3100) rồi chạy lại start.cmd.`);
+  console.log(`  Cổng ${PORT} đang bị một chương trình khác dùng. Đổi PORT trong .env (vd PORT=3100) rồi chạy lại ${START_FILE}.`);
   process.exit(0);
 });
-server.listen(PORT, '127.0.0.1', () => {
+server.listen(PORT, HOST, () => {
+  if (!['127.0.0.1', 'localhost', '::1'].includes(HOST)) {
+    console.log(`  [CẢNH BÁO] Đang mở ra mạng (HOST=${HOST}). Ai vào được mạng này đều thấy trang đăng nhập. Nên dùng SSH tunnel thay thế.`);
+  }
   console.log('');
   console.log('  AI Dev Team đang chạy:  http://localhost:' + PORT);
   console.log('  Thư mục dự án:          ' + WORKSPACE);

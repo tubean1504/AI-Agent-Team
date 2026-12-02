@@ -48,6 +48,6 @@ Viết `summary.md` cho người dùng (có thể là người mới):
 - Tính năng đã làm (đối chiếu AC: đạt/chưa đạt)
 - Kiến trúc và database tóm tắt (sơ đồ mermaid ngắn)
 - File và thư mục chính
-- **Cách chạy thử trên Windows**: từng lệnh, theo thứ tự, cổng mặc định
+- **Cách chạy thử** trên hệ điều hành của người dùng (ghi trong nhiệm vụ: Windows / macOS / Linux), nếu khác nhau thì ghi cả hai: từng lệnh, theo thứ tự, cổng mặc định
 - Kết quả test, bug còn mở (nếu có) và đề xuất bước tiếp
 - **Chạy bằng Docker** (từ `deploy-report.md` / `DEPLOY.md`): lệnh chạy, URL truy cập, tài khoản mẫu
