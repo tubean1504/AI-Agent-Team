@@ -10,6 +10,8 @@ Mục tiêu: từ `spec.md`, tạo `system-design.md` đủ rõ để Backend v�
 ## Quy trình
 1. **Đọc spec và codebase**: liệt kê FR, AC, yêu cầu phi chức năng; xem dự án đã có stack, cấu trúc, quy ước gì.
    Nếu đã có thì **giữ nguyên** stack và quy ước.
+   Backend Laravel hoặc Rust: thiết kế theo quy ước trong skill `laravel-backend` / `rust-backend` (Backend sẽ dùng các skill này).
+   Chỉ chọn stack mà máy có công cụ (kiểm tra `where php`, `where composer`, `where cargo`), hoặc ghi rõ phần mềm cần cài.
 2. **Chọn kiến trúc phù hợp quy mô** (đừng over-engineer): mặc định là monolith tách lớp
    (controller → service → repository) + SPA. Chỉ tách service hoặc dùng queue/cache khi spec thật sự cần.
 3. **Xác định thành phần và trách nhiệm**, cùng luồng dữ liệu cho các use case chính.

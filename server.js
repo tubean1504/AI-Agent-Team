@@ -171,7 +171,7 @@ const PERMISSION_LEVEL = (process.env.AGENT_PERMISSION || 'full').toLowerCase();
 const BASE_TOOLS = ['Read', 'Write', 'Edit', 'MultiEdit', 'Glob', 'Grep', 'Task', 'TodoWrite', 'WebSearch', 'WebFetch'];
 const SAFE_BASH = [
   'npm', 'npx', 'pnpm', 'yarn', 'node', 'php', 'composer', 'mvn', './mvnw', './gradlew', 'gradle', 'java', 'javac',
-  'python', 'python3', 'pip', 'go', 'dotnet', 'mysql', 'psql', 'sqlite3', 'docker', 'curl',
+  'python', 'python3', 'pip', 'go', 'dotnet', 'cargo', 'rustc', 'rustfmt', 'mysql', 'psql', 'sqlite3', 'docker', 'curl',
   'ls', 'cat', 'head', 'tail', 'grep', 'find', 'wc', 'which', 'where', 'echo', 'pwd', 'cd', 'mkdir', 'cp', 'mv', 'touch',
   'sort', 'uniq', 'sed', 'awk', 'tree', 'test', 'git status', 'git diff', 'git log', 'git init', 'git add',
 ].map(c => `Bash(${c}:*)`);

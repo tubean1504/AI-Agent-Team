@@ -117,14 +117,31 @@ module.exports = function createPipeline({
         if (Array.isArray(cfg[part])) return { dir: cfg.dirs?.[part] || part, cmds: cfg[part].map(String), source: '.aidt/gates.json' };
       } catch (e) { return { dir: part, cmds: [], error: `.aidt/gates.json lỗi định dạng: ${e.message}` }; }
     }
-    const pkgFile = path.join(workspace, part, 'package.json');
-    if (!fs.existsSync(pkgFile)) return { dir: part, cmds: [] };
-    let scripts = {};
-    try { scripts = JSON.parse(fs.readFileSync(pkgFile, 'utf8')).scripts || {}; } catch (e) { return { dir: part, cmds: [], error: `${part}/package.json lỗi định dạng: ${e.message}` }; }
-    const cmds = [];
-    if (scripts.test && !/no test specified/i.test(scripts.test)) cmds.push('npm test');
-    if (part === 'frontend' && scripts.build) cmds.push('npm run build');
-    return { dir: part, cmds, source: `${part}/package.json` };
+    const has = f => fs.existsSync(path.join(workspace, part, f));
+    const cmds = [], sources = [], pre = [];
+    // Rust
+    if (has('Cargo.toml')) { cmds.push('cargo test'); sources.push('Cargo.toml'); }
+    // PHP / Laravel
+    if (has('composer.json')) {
+      let cs = {};
+      try { cs = JSON.parse(fs.readFileSync(path.join(workspace, part, 'composer.json'), 'utf8')).scripts || {}; } catch (e) { return { dir: part, cmds: [], error: `${part}/composer.json lỗi định dạng: ${e.message}` }; }
+      if (!has('vendor')) pre.push('composer install --no-interaction --no-progress');
+      if (has('artisan')) cmds.push('php artisan test');
+      else if (cs.test) cmds.push('composer test');
+      sources.push('composer.json');
+    }
+    // Node
+    if (has('package.json')) {
+      let scripts = {};
+      try { scripts = JSON.parse(fs.readFileSync(path.join(workspace, part, 'package.json'), 'utf8')).scripts || {}; } catch (e) { return { dir: part, cmds: [], error: `${part}/package.json lỗi định dạng: ${e.message}` }; }
+      const node = [];
+      if (scripts.test && !/no test specified/i.test(scripts.test)) node.push('npm test');
+      if (part === 'frontend' && scripts.build) node.push('npm run build');
+      if (node.length && !has('node_modules')) pre.push('npm install --no-audit --no-fund');
+      cmds.push(...node);
+      sources.push('package.json');
+    }
+    return { dir: part, cmds, pre, source: sources.map(s => `${part}/${s}`).join(', ') };
   }
 
   async function runGates(ctx, st, parts) {
@@ -135,9 +152,9 @@ module.exports = function createPipeline({
       if (!g.cmds.length) { lines.push(`- ${part}: không có lệnh test/build để chạy (bỏ qua)`); continue; }
       const cwd = path.join(workspace, g.dir);
       if (!fs.existsSync(cwd)) { lines.push(`- ${part}: chưa có thư mục ${g.dir}/ (bỏ qua)`); continue; }
-      if (!fs.existsSync(path.join(cwd, 'node_modules')) && fs.existsSync(path.join(cwd, 'package.json')) && g.cmds.some(c => c.startsWith('npm'))) {
-        ctx.send({ type: 'note', agent: part, text: `🚦 Cài thư viện cho ${g.dir}/ trước khi kiểm tra (npm install)…` });
-        await ctx.exec('npm install --no-audit --no-fund', { cwd, timeoutMs: gateTimeoutMin * 60e3 });
+      for (const p of g.pre || []) {
+        ctx.send({ type: 'note', agent: part, text: `🚦 Cài thư viện cho ${g.dir}/ trước khi kiểm tra (${p})…` });
+        await ctx.exec(p, { cwd, timeoutMs: gateTimeoutMin * 60e3 });
       }
       for (const cmd of g.cmds) {
         ctx.send({ type: 'note', agent: part, text: `🚦 Kiểm tra tự động: \`${cmd}\` trong ${g.dir}/` });
@@ -148,6 +165,10 @@ module.exports = function createPipeline({
         ctx.send({ type: 'note', agent: part, tone: ok ? 'good' : 'error', text: `${ok ? '✅ Đạt' : '❌ Chưa đạt'}: \`${cmd}\` (${g.dir}/)` });
         if (!ok) {
           const tail = String(r.out || '').replace(/\x1b\[[0-9;]*m/g, '').slice(-3500);
+          if (/is not recognized as an internal|command not found|not found in PATH|ENOENT/i.test(tail)) {
+            problems.push(`Máy chưa cài công cụ để chạy \`${cmd}\` (lỗi môi trường, không phải lỗi code). Ghi rõ vào handoff phần mềm cần cài và link chính thức; người dùng cài xong bấm Tiếp tục. Log:\n\`\`\`\n${tail.slice(-800)}\n\`\`\``);
+            break;
+          }
           problems.push(`Lệnh \`${cmd}\` trong \`${g.dir}/\` ${r.timedOut ? `chạy quá ${gateTimeoutMin} phút (script test có đang ở chế độ watch không?)` : `thất bại (mã ${r.code})`}.\nLog cuối:\n\`\`\`\n${tail}\n\`\`\``);
           break;
         }

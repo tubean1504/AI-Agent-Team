@@ -9,7 +9,7 @@ description: Đóng gói dự án (MySQL + Backend API + Frontend) bằng Docker
 | Service | Image gốc | Cổng trong container | Cổng ra máy (mặc định, đổi trong .env) |
 |---|---|---|---|
 | mysql | `mysql:8.4` | 3306 | `MYSQL_PORT=3307` (tránh trùng MySQL cài sẵn) |
-| backend | theo stack (node:20-alpine, php:8.3-fpm/apache, eclipse-temurin:21...) | `PORT` (vd 3001) | `BACKEND_PORT=8081` |
+| backend | theo stack (node:20-alpine, php:8.3-fpm/apache cho Laravel, rust:1-slim → debian:bookworm-slim cho Rust, eclipse-temurin:21...); chi tiết Laravel/Rust xem mục Docker trong skill `laravel-backend` / `rust-backend` | `PORT` (vd 3001) | `BACKEND_PORT=8081` |
 | frontend | build: node:20-alpine → chạy: `nginx:1.27-alpine` | 80 | `FRONTEND_PORT=8080` |
 
 - Không dùng cổng **3000**: cổng này của AI Dev Team.

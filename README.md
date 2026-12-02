@@ -90,7 +90,10 @@ Tester test → có bug ─► Leader: root cause + giao đúng người ─► 
   Không pass thì trả lại đúng người đó kèm log lỗi để sửa (`GATE_RETRIES`, mặc định 1 lần), vẫn không pass thì quy trình dừng,
   sửa xong bấm **▶ Tiếp tục quy trình**. Kết quả ghi ở `gate-report.md`.
 - Cũng kiểm tra: đủ tài liệu, tài liệu không rỗng, file bug đúng định dạng.
-- Dự án không dùng npm: khai báo lệnh trong `<WORKSPACE>\.aidt\gates.json`, ví dụ
+- Tự nhận diện stack: `package.json` → `npm test` (+ `npm run build` cho frontend), Laravel (`artisan`) → `php artisan test`,
+  `composer.json` có script test → `composer test`, Rust (`Cargo.toml`) → `cargo test`. Thiếu `vendor/` hoặc `node_modules/` thì tự cài trước.
+- Backend có skill riêng cho **Laravel** (`laravel-backend`) và **Rust** (`rust-backend`): cấu trúc, lỗi thống nhất, test không cần DB, Docker.
+- Stack khác: khai báo lệnh trong `<WORKSPACE>\.aidt\gates.json`, ví dụ
   `{ "backend": ["mvn -q test"], "frontend": ["npm test", "npm run build"] }`.
 - `QUALITY_GATE=strict` (mặc định) · `warn` (chỉ cảnh báo, vẫn đi tiếp) · `off`.
 
