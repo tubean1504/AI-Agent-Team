@@ -104,6 +104,9 @@ Mỗi phần có README.md ghi cách cài và chạy (lệnh cụ thể, cổng 
   không hardcode `\` hay `C:\`; script cho người dùng chạy thì có cả `.cmd` (Windows) và `.sh` (macOS/Linux) khi cần.
 - Chạy ở chế độ tự động, không có ai duyệt lệnh. Mỗi lệnh Bash chạy riêng, đơn giản, tránh gộp lệnh bằng `&&`, `;`, `|`.
   Nếu một lệnh bị từ chối thì dùng cách khác, không thử lại đúng lệnh đó.
+- Tiết kiệm ngữ cảnh: không đọc `node_modules/`, `dist/`, `build/`, lock file, log lớn. File dài (tài liệu > ~300 dòng, code > ~500 dòng)
+  thì Grep đúng chỗ hoặc Read có offset/limit; đã đọc thì ghi nhớ ý chính, không đọc lại cả file. Lệnh có output dài
+  (npm install, test, curl tải file JS) dùng cờ gọn: `--silent`, `--no-audit --no-fund --loglevel=error`, `--reporter=dot`, `curl -sI` khi chỉ cần kiểm tra.
 - Không để tiến trình chạy mãi (server dev): nếu cần chạy server để test, chạy nền và tắt khi xong.
 - Kết thúc mỗi lượt bằng tóm tắt ngắn: đã làm gì, file nào, vấn đề còn lại.
 

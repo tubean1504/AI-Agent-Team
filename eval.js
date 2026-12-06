@@ -10,6 +10,7 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
+const usage = require('./analyze-usage'); // costDeltas/costOf: chi phí riêng từng lần chạy
 
 const readJson = f => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
 const avg = a => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null);
@@ -23,15 +24,18 @@ function costBySlug(root) {
   const logs = path.join(root, 'logs');
   const out = {};
   if (!fs.existsSync(logs)) return out;
+  const deltas = usage.costDeltas(logs); // total_cost_usd cộng dồn theo session → lấy phần riêng mỗi lần
   for (const f of fs.readdirSync(logs).filter(x => /^run-.*\.ndjson$/.test(x))) {
     let slug = null;
-    for (const line of fs.readFileSync(path.join(logs, f), 'utf8').split('\n')) {
+    const lines = fs.readFileSync(path.join(logs, f), 'utf8').split('\n');
+    for (let li = 0; li < lines.length; li++) {
+      const line = lines[li];
       if (!line.includes('"pipeline') && !line.includes('"result"')) continue;
       let o; try { o = JSON.parse(line); } catch { continue; }
       if (o.type === 'pipeline' && o.slug) slug = o.slug;
       else if (o.type === 'result' && slug && typeof o.total_cost_usd === 'number') {
         const c = out[slug] = out[slug] || { cost: 0, minutes: 0 };
-        c.cost += o.total_cost_usd;
+        c.cost += usage.costOf(deltas, f, li, o);
         c.minutes += (o.duration_ms || 0) / 60000;
       }
     }

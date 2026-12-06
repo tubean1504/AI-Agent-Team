@@ -23,6 +23,38 @@ const usd = n => '$' + (n || 0).toFixed(2);
 const short = (s, n = 90) => { s = String(s || '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
 const textOf = c => (Array.isArray(c) ? c.map(x => x.text || '').join('') : String(c || ''));
 
+// Claude Code ghi total_cost_usd (và modelUsage) CỘNG DỒN theo session: khi --resume, mỗi dòng "result"
+// là tổng từ đầu session, không phải chi phí của riêng lần đó. Cộng thẳng sẽ đếm trùng nhiều lần.
+// costDeltas() đọc mọi log theo thứ tự thời gian, trả Map "<tên file>:<số dòng>" → chi phí riêng của lần đó
+// (= tổng hiện tại − tổng lần trước của cùng session_id). `usage` trong dòng result vốn đã là số của riêng lần đó.
+const costCache = { key: '', map: new Map() };
+function costDeltas(logsDir = LOGS) {
+  if (!fs.existsSync(logsDir)) return new Map();
+  const files = fs.readdirSync(logsDir).filter(f => /^(run|doctor)-.*\.ndjson$/.test(f)).sort();
+  const key = files.map(f => { const st = fs.statSync(path.join(logsDir, f)); return `${f}:${st.size}:${st.mtimeMs}`; }).join('|');
+  if (costCache.key === key && costCache.dir === logsDir) return costCache.map;
+  const last = new Map(), map = new Map();
+  for (const f of files) {
+    const lines = fs.readFileSync(path.join(logsDir, f), 'utf8').split('\n');
+    for (let i = 0; i < lines.length; i++) {
+      if (!lines[i].includes('"type":"result"')) continue;
+      let o; try { o = JSON.parse(lines[i]); } catch { continue; }
+      if (o.type !== 'result' || typeof o.total_cost_usd !== 'number') continue;
+      const total = o.total_cost_usd, sid = o.session_id;
+      const prev = sid && last.has(sid) ? last.get(sid) : null;
+      // lần đầu thấy session: không có mốc → lấy cả tổng; lượt 0 turn (lỗi/hạn mức) không tốn gì
+      let d = prev === null ? total : total >= prev ? total - prev : total;
+      if (!o.num_turns) d = 0;
+      if (sid) last.set(sid, total);
+      map.set(`${f}:${i}`, d);
+    }
+  }
+  Object.assign(costCache, { key, dir: logsDir, map });
+  return map;
+}
+// Chi phí riêng của dòng result thứ `i` trong file log `file` (không tìm thấy → dùng số Claude báo)
+const costOf = (map, file, i, o) => { const v = map.get(`${path.basename(file)}:${i}`); return typeof v === 'number' ? v : (o.total_cost_usd || 0); };
+
 function pickFiles() {
   if (arg('--file')) return [path.resolve(arg('--file'))];
   if (!fs.existsSync(LOGS)) return [];
@@ -38,8 +70,11 @@ function analyzeText(text, name) {
   const run = { file: name, kind: '', task: '', routed: null, results: [], tools: {},
     bigOutputs: [], failedCmds: {}, denials: [], guardBlocks: [], gateRetries: [], tokenSwitch: 0, rateLimit: 0, stages: {} };
   const stageOf = {};                 // agent → bước đang chạy
+  const deltas = costDeltas();
+  const lines = String(text).split('\n');
   const pendingTool = {};             // tool_use_id → {agent, name, key}
-  for (const line of String(text).split('\n')) {
+  for (let li = 0; li < lines.length; li++) {
+    const line = lines[li];
     if (!line.trim()) continue;
     let o; try { o = JSON.parse(line); } catch { continue; }
     const agent = o.agent || 'assistant';
@@ -78,7 +113,7 @@ function analyzeText(text, name) {
       case 'result': {
         const u = o.usage || {};
         const r = {
-          agent, stage: stageOf[agent] || run.kind, turns: o.num_turns || 0, ms: o.duration_ms || 0, cost: o.total_cost_usd || 0,
+          agent, stage: stageOf[agent] || run.kind, turns: o.num_turns || 0, ms: o.duration_ms || 0, cost: costOf(deltas, name, li, o),
           input: u.input_tokens || 0, output: u.output_tokens || 0, cacheRead: u.cache_read_input_tokens || 0, cacheWrite: u.cache_creation_input_tokens || 0,
           models: Object.keys(o.modelUsage || {}), error: o.is_error ? short(o.result, 80) : '',
         };
@@ -136,7 +171,10 @@ function findings(runs) {
   for (const g of retries) retryBy[g.agent] = (retryBy[g.agent] || 0) + 1;
   for (const [a, n] of Object.entries(retryBy)) if (n >= 2) add('medium', a, `Bị kiểm tra tự động trả lại ${n} lần`, 'Đọc lý do (problems) trong log; bổ sung vào vai trò điều agent hay quên (vd thiếu impact, test watch mode, thiếu file).', 'trung bình');
   // 6. Phân loại yêu cầu
-  for (const r of runs.filter(x => x.kind === 'run' && !x.routed && x.task && x.task.split(/\s+/).length <= 8 && x.results.length >= 5)) {
+  // Log cũ (trước khi có/sửa router) vẫn có thể ghi câu ngắn chạy cả đội: hỏi lại router.js hiện tại, đã phân loại đúng thì không báo nữa
+  let classify = null; try { ({ classify } = require('./router')); } catch {}
+  const stillWrong = task => !classify || classify(task).kind === 'feature';
+  for (const r of runs.filter(x => x.kind === 'run' && !x.routed && x.task && x.task.split(/\s+/).length <= 8 && x.results.length >= 5 && stillWrong(x.task))) {
     add('high', 'router', `Câu ngắn "${short(r.task, 60)}" chạy cả quy trình (${r.results.length} lượt agent)`, 'Bổ sung mẫu vào router.js để nhận diện là câu hỏi/việc vận hành/sửa nhỏ.', 'cao');
   }
   const rl = runs.reduce((s, r) => s + r.rateLimit, 0);
@@ -176,7 +214,7 @@ function report(runs) {
   return { md: L.join('\n') + '\n', findings: f };
 }
 
-module.exports = { analyzeText, analyzeFile, findings, report };
+module.exports = { analyzeText, analyzeFile, findings, report, costDeltas, costOf };
 
 if (require.main === module) {
   const files = pickFiles();

@@ -10,6 +10,7 @@ const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const lessonsOf = require('./lessons');
+const usage = require('./analyze-usage'); // costDeltas/costOf: chi phí riêng từng lần chạy
 
 const VIEWS = {
   ba:       { docs: ['spec.md', 'spec-diagram.md'], track: ['spec.md', 'spec-diagram.md'], main: 'spec.md' },
@@ -271,7 +272,10 @@ module.exports = function createHistory({ workspace, logsDir, pipeline }) {
     const items = [];
     let at = null, slug = null, open = null, user = null;
     const text = fs.readFileSync(file, 'utf8');
-    for (const line of text.split('\n')) {
+    const deltas = usage.costDeltas(logsDir); // total_cost_usd cộng dồn theo session
+    const lines = text.split('\n');
+    for (let li = 0; li < lines.length; li++) {
+      const line = lines[li];
       if (!line.includes('"type":"stage"') && !line.includes('"type":"meta"') && !line.includes('"type":"pipeline"')
         && !line.includes('"type":"gate_retry"') && !(line.includes('"type":"result"') && line.includes(`"agent":"${agent}"`))) continue;
       let o;
@@ -290,7 +294,7 @@ module.exports = function createHistory({ workspace, logsDir, pipeline }) {
         }
       } else if (o.type === 'result' && open) {
         open.durationMs += o.duration_ms || 0;
-        open.cost += o.total_cost_usd || 0;
+        open.cost += usage.costOf(deltas, file, li, o);
         open.turns += o.num_turns || 0;
       } else if (o.type === 'gate_retry' && open) open.retries++;
     }
