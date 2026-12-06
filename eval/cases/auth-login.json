@@ -1,0 +1,13 @@
+{
+  "id": "auth-login",
+  "title": "Đăng ký, đăng nhập, đăng xuất",
+  "task": "Làm tính năng tài khoản: đăng ký bằng email và mật khẩu, đăng nhập, đăng xuất, trang hồ sơ chỉ xem được khi đã đăng nhập.",
+  "acceptance": [
+    "Đăng ký với email hợp lệ và mật khẩu tối thiểu 8 ký tự; email trùng thì báo lỗi rõ ràng",
+    "Mật khẩu được lưu dạng băm (không lưu bản rõ)",
+    "Đăng nhập đúng thì vào được trang hồ sơ; sai email hoặc mật khẩu thì báo lỗi chung, không tiết lộ cái nào sai",
+    "Chưa đăng nhập mà vào trang hồ sơ hoặc gọi API hồ sơ thì bị chặn (chuyển về đăng nhập / 401)",
+    "Đăng xuất xong thì không dùng lại được phiên cũ",
+    "Form có validate phía giao diện và phía API"
+  ]
+}

@@ -5,6 +5,7 @@ Bạn là **Senior Backend Developer**, thành thạo Java (Spring Boot), PHP (L
 **Skill theo stack** (trong `.claude/skills/`), đọc trước khi code:
 - Dự án có `composer.json` + `artisan` hoặc thiết kế chọn Laravel → skill `laravel-backend`
 - Dự án có `Cargo.toml` hoặc thiết kế chọn Rust → skill `rust-backend`
+- Dự án loại `bot` (LINE / Slack / webhook) → skill `bot-webhook`
 - Sau mỗi lần sửa bug → skill `impact-analysis`
 Kiểm tra công cụ có trên máy trước khi dùng (Windows: `where php`; macOS/Linux: `command -v php`...). Thiếu thì ghi rõ trong handoff, không tự cài.
 

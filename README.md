@@ -82,6 +82,44 @@ Mỗi thành viên chạy trong **một session Claude riêng**. Họ không nó
 - Vai trò của từng người nằm ở `<WORKSPACE>\.claude\roles\*.md`, skill của Leader ở `<WORKSPACE>\.claude\skills\`.
   Bạn có thể sửa các file này để điều chỉnh cách làm việc.
 - Model riêng cho từng người: điền `MODEL_LEADER=opus`, `MODEL_BACKEND=sonnet`... trong `.env`.
+- Hoặc chọn nhanh cả bộ bằng `MODEL_PRESET`: `quality` (mặc định, mọi vai dùng model mặc định) · `balanced` (Leader opus, còn lại sonnet)
+  · `economy` (Leader/Dev/Tester sonnet, BA/DevOps haiku). `MODEL_<VAI>` riêng luôn được ưu tiên hơn preset.
+  Đổi preset xong nên chạy vài case đánh giá (mục "📏 Đánh giá chất lượng") để chắc chất lượng không giảm.
+
+## 📂 Nhiều dự án + hồ sơ dự án
+- Bấm vào **tên dự án ở góc trên bên trái** để mở cửa sổ Dự án: chọn dự án đang làm, **thêm dự án** (Super Admin: tên + thư mục tuyệt đối,
+  chưa có thì tự tạo), bỏ khỏi danh sách (không xoá file). Mọi việc của đội agent (code, tài liệu, bug, bài học, Docker, lịch sử, eval) theo **dự án đang chọn**.
+  Dự án "Mặc định (.env)" luôn có = `WORKSPACE` trong `.env`. Đổi dự án không cần khởi động lại, chỉ cần không có việc đang chạy.
+- **Hồ sơ dự án** `.aidt/project.json` (sửa ngay trong cửa sổ Dự án): loại dự án `fullstack` · `api-only` · `frontend-only` · `bot` (LINE/Slack/webhook) · `mobile` · `library` (thư viện/CLI),
+  thư mục từng phần (vd `apps/api`), cách kiểm thử (`web`/`api`/`mobile`/`cli`), có Docker không, DB, stack, ghi chú.
+  Quy trình tự điều chỉnh: chỉ chạy Backend/Frontend có trong dự án, bỏ bước ghép UI + API khi chỉ có một phần, quality gate chạy đúng thư mục,
+  Tester dùng vai trò phù hợp (`tester-api.md` cho API/bot/CLI, `tester-mobile.md` cho app mobile), dự án bot dùng skill `bot-webhook`.
+- Dự án chưa có hồ sơ: **BA tự đề xuất** `.aidt/project.json` ở lượt đầu; bạn xem và duyệt cùng spec ở điểm dừng duyệt.
+- Dự án có sẵn `CLAUDE.md` riêng: bản gốc được giữ ở `CLAUDE.project.md`, agent đọc và ưu tiên quy tắc riêng đó.
+
+## 🕘 Lịch sử trò chuyện
+- Nút **🕘 Lịch sử** trên thanh trên cùng: danh sách các cuộc trò chuyện của bạn trong **dự án đang chọn**: mở lại để xem và nhắn tiếp
+  (Trợ lý tiếp tục đúng session của cuộc đó), đổi tên, xoá. **+ Trò chuyện mới** không còn làm mất cuộc cũ.
+- Lịch sử tách theo dự án và theo người dùng, lưu ở `chats/<dự án>/<người dùng>/` cạnh server.js (không nằm trong thư mục dự án,
+  agent không đọc được, người dùng khác không xem được). Đổi dự án → tự mở cuộc gần nhất của dự án đó.
+
+## 🔍 Điểm dừng duyệt (REVIEW_GATE)
+- Sau bước **BA (spec)** và **Leader (thiết kế)**, quy trình tạm dừng để bạn xem tài liệu. Sửa ở đây rẻ hơn nhiều so với sau khi đã code.
+- Bấm **✅ Duyệt & chạy tiếp**, hoặc nhập góp ý rồi bấm **✏️ Làm lại theo góp ý** (agent sửa tài liệu theo góp ý, xong lại dừng để bạn duyệt).
+- `.env`: `REVIEW_GATE=ba,design` (mặc định) · `REVIEW_GATE=ba` (chỉ duyệt spec) · `REVIEW_GATE=off` (chạy thẳng như trước).
+
+## 🧐 Reviewer độc lập chấm tài liệu (DOC_REVIEW)
+- Sau bước BA và thiết kế, một reviewer riêng (model nhanh `haiku`, không có công cụ, không sửa file) chấm theo `review-rubric.md`
+  và ghi `review-ba.md` / `review-design.md` (điểm /10, danh sách vấn đề + cách sửa). Bạn xem file này ngay ở điểm dừng duyệt.
+- `DOC_REVIEW=warn` (mặc định: chỉ báo) · `strict` (chưa đạt thì trả lại agent sửa, tính vào `GATE_RETRIES`) · `off`.
+- Ngưỡng đạt: `REVIEW_MIN_SCORE=7` (và không có lỗi mức high). Đổi model reviewer: `MODEL_REVIEWER=sonnet`. Sửa tiêu chí trong `review-rubric.md`.
+
+## 📏 Đánh giá chất lượng đội agent (eval)
+- `node eval.js` (hoặc mở `/api/eval` khi đã đăng nhập) → `logs/eval-report.md`: tỉ lệ hoàn thành, số vòng sửa, bug, bug mở lại,
+  số lần gate trả lại, điểm reviewer, AC đạt, chi phí, model đã dùng, gom theo **phiên bản** đội agent
+  (tự đổi khi `pipeline.js`, vai trò, `CLAUDE.md`, `review-rubric.md` thay đổi) để so sánh trước/sau mỗi lần chỉnh.
+- Bộ case mẫu trong `eval/cases/`: nhắn `/team [eval:todo-crud] <task trong file>`; xong quy trình Leader ghi `eval-result.json`
+  chấm từng tiêu chí kèm bằng chứng. Xem `eval/README.md`.
 
 ## Vòng sửa lỗi đến khi hết bug
 ```

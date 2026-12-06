@@ -1,0 +1,14 @@
+{
+  "id": "todo-crud",
+  "title": "Quản lý công việc (CRUD cơ bản)",
+  "task": "Làm tính năng quản lý công việc: danh sách công việc (tiêu đề, mô tả, hạn chót, trạng thái chưa làm/đang làm/xong), thêm, sửa, xoá, lọc theo trạng thái và tìm theo tiêu đề.",
+  "acceptance": [
+    "Thêm công việc với tiêu đề bắt buộc; tiêu đề rỗng thì báo lỗi, không lưu",
+    "Danh sách hiển thị đủ tiêu đề, hạn chót, trạng thái và cập nhật ngay sau khi thêm/sửa/xoá",
+    "Sửa được mọi trường, đổi trạng thái được",
+    "Xoá có xác nhận trước khi xoá",
+    "Lọc theo trạng thái và tìm theo tiêu đề cho kết quả đúng, kết hợp được cả hai",
+    "API trả mã lỗi và thông báo đúng api-contract khi dữ liệu sai hoặc id không tồn tại",
+    "Giao diện dùng được ở mobile 390px và desktop 1280px"
+  ]
+}

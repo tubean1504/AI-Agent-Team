@@ -4,3 +4,5 @@ logs/
 backups/
 workspace/
 .claude/settings.local.json
+chats/
+projects.json

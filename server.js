@@ -18,10 +18,16 @@ const router = require('./router');
 const syncTemplate = require('./template-sync');
 
 const PORT = Number(process.env.PORT) || 3000;
-const WORKSPACE = path.resolve(process.env.WORKSPACE || path.join(ROOT, 'workspace'));
+// Dự án: "Mặc định" = WORKSPACE trong .env; thêm/chọn dự án khác trên giao diện (projects.json). Đổi được khi không có việc đang chạy.
+const DEFAULT_WORKSPACE = path.resolve(process.env.WORKSPACE || path.join(ROOT, 'workspace'));
+const projects = require('./projects')({ file: path.join(ROOT, 'projects.json'), root: ROOT, defaultPath: DEFAULT_WORKSPACE });
+const profiles = require('./profile');
+// Lịch sử trò chuyện: chats/<dự án>/<người dùng>/ (ngoài thư mục dự án)
+const chats = require('./chats')({ root: path.join(ROOT, 'chats') });
+let WORKSPACE = path.resolve(projects.current().path);
 const CLAUDE_BIN = resolveClaudeBin();
-const pipeline = require('./pipeline')({
-  workspace: WORKSPACE, templateDir: path.join(ROOT, 'template'),
+const makePipeline = ws => require('./pipeline')({
+  workspace: ws, templateDir: path.join(ROOT, 'template'),
   // MAX_FIX_ROUNDS: số vòng tối đa trước khi tạm dừng hỏi bạn (mặc định 10; 0 = không giới hạn, chạy đến khi hết bug)
   maxRounds: /^\d+$/.test(String(process.env.MAX_FIX_ROUNDS || '').trim()) ? Number(process.env.MAX_FIX_ROUNDS) : 10,
   reopenLimit: Math.max(1, Number(process.env.REOPEN_LIMIT) || 3),
@@ -31,7 +37,27 @@ const pipeline = require('./pipeline')({
   gateTimeoutMin: Math.max(1, Number(process.env.GATE_TIMEOUT_MIN) || 10),
   // Session của một agent lớn hơn ngần này token thì bước sau mở session mới (đọc lại tài liệu) để đỡ tốn token. 0 = tắt
   contextReset: /^\d+$/.test(String(process.env.CONTEXT_RESET_TOKENS || '').trim()) ? Number(process.env.CONTEXT_RESET_TOKENS) : 120000,
+  // REVIEW_GATE: tạm dừng chờ bạn duyệt sau các bước này (mặc định "ba,design"; "off" = chạy thẳng không dừng)
+  reviewGate: (v => (['off', 'none', '0'].includes(v) ? [] : v.split(/[\s,]+/).filter(Boolean)))(String(process.env.REVIEW_GATE ?? 'ba,design').toLowerCase().trim()),
+  // DOC_REVIEW: reviewer độc lập chấm spec/thiết kế theo review-rubric.md (warn = chỉ báo [mặc định], strict = chưa đạt thì trả lại agent, off = tắt)
+  docReview: ['strict', 'warn', 'off'].includes(String(process.env.DOC_REVIEW).toLowerCase()) ? String(process.env.DOC_REVIEW).toLowerCase() : 'warn',
+  reviewMinScore: Math.min(10, Math.max(1, Number(process.env.REVIEW_MIN_SCORE) || 7)),
+  rubricFile: path.join(ROOT, 'review-rubric.md'),
+  evalDir: path.join(ROOT, 'eval', 'cases'),
 });
+let pipeline = makePipeline(WORKSPACE);
+// MODEL_PRESET: chọn model theo vai khi chưa đặt MODEL_<VAI> riêng. quality (mặc định) = model mặc định của Claude Code cho mọi vai.
+// Đổi preset xong nên chạy vài case trong eval/cases rồi xem `node eval.js` để chắc chất lượng không giảm.
+const MODEL_PRESETS = {
+  quality: {},
+  balanced: { leader: 'opus', ba: 'sonnet', backend: 'sonnet', frontend: 'sonnet', tester: 'sonnet', devops: 'sonnet', assistant: 'sonnet' },
+  economy: { leader: 'sonnet', ba: 'haiku', backend: 'sonnet', frontend: 'sonnet', tester: 'sonnet', devops: 'haiku', assistant: 'haiku' },
+};
+const MODEL_PRESET = MODEL_PRESETS[String(process.env.MODEL_PRESET || '').toLowerCase()] ? String(process.env.MODEL_PRESET).toLowerCase() : 'quality';
+// Reviewer chấm tài liệu chỉ đọc và trả JSON: mặc định dùng model nhanh, rẻ
+const MODEL_DEFAULTS = { reviewer: 'haiku' };
+const modelFor = agent => process.env[`MODEL_${String(agent).toUpperCase()}`] || MODEL_PRESETS[MODEL_PRESET][agent] || MODEL_DEFAULTS[agent] || '';
+const evaluation = require('./eval');
 const ROUTER = (process.env.REQUEST_ROUTER || 'on').toLowerCase() !== 'off';
 const GUARD = (process.env.AGENT_GUARD || 'on').toLowerCase() !== 'off';
 const GIT_CHECKPOINT = (process.env.GIT_CHECKPOINT || 'on').toLowerCase() !== 'off';
@@ -52,7 +78,26 @@ function killTree(child, signal = 'SIGTERM') {
 const LOGS = path.join(ROOT, 'logs');
 const BACKUPS = path.join(ROOT, 'backups');
 // Lịch sử làm việc của từng agent (trang /agent): tài liệu, lịch sử thay đổi từ checkpoint, các lần làm việc từ log
-const agentHistory = require('./history')({ workspace: WORKSPACE, logsDir: LOGS, pipeline });
+const makeHistory = () => require('./history')({ workspace: WORKSPACE, logsDir: LOGS, pipeline });
+let agentHistory = makeHistory();
+
+// Chuyển sang dự án khác: mọi chỗ dùng WORKSPACE đọc giá trị mới; tạo lại bộ điều phối + lịch sử cho thư mục mới
+function useWorkspace(dir) {
+  WORKSPACE = path.resolve(dir);
+  pipeline = makePipeline(WORKSPACE);
+  agentHistory = makeHistory();
+  console.log('  Đổi dự án → ' + WORKSPACE);
+}
+
+// Nhận một thư mục làm dự án: ghi hồ sơ theo loại đã chọn (nếu chưa có); dự án có sẵn CLAUDE.md riêng thì chép sang
+// CLAUDE.project.md trước khi bộ agent mẫu đồng bộ vào (CLAUDE.md của công cụ dặn agent đọc file này)
+function adoptProject(dir, type) {
+  if (type && profiles.TYPES[type] && !fs.existsSync(profiles.fileOf(dir))) profiles.write(dir, { type });
+  const md = path.join(dir, 'CLAUDE.md');
+  const keep = path.join(dir, 'CLAUDE.project.md');
+  if (fs.existsSync(md) && !fs.existsSync(keep) && !fs.existsSync(path.join(dir, '.claude', '.template-manifest.json'))
+    && !fs.readFileSync(md, 'utf8').includes('Quy tắc chung của AI Dev Team')) fs.copyFileSync(md, keep);
+}
 const RESTART_CODE = 42;
 const UNDER_LAUNCHER = process.env.AIDT_LAUNCHER === '1';
 const AUTO_FIX = (process.env.AUTO_FIX || 'on').toLowerCase() !== 'off';
@@ -282,7 +327,7 @@ function startJob(res, { kind, user, run, onFinish, afterEnd }) {
   const runOnce = ({ agent, prompt, sessionId, cwd, extraArgs }, tok) => new Promise(resolve => {
     const args = ['-p', '--output-format', 'stream-json', '--verbose', '--permission-mode', 'acceptEdits'];
     if (sessionId && /^[\w-]+$/.test(sessionId)) args.push('--resume', sessionId);
-    const model = process.env[`MODEL_${String(agent).toUpperCase()}`];
+    const model = modelFor(agent);
     if (model && /^[\w.\-[\]]+$/.test(model)) args.push('--model', model);
     args.push(...extraArgs);
 
@@ -297,7 +342,7 @@ function startJob(res, { kind, user, run, onFinish, afterEnd }) {
     }
     job.children.add(child);
 
-    let buf = '', sid = sessionId || null, resultOk = false, ctxTokens = 0, turns = 0;
+    let buf = '', sid = sessionId || null, resultOk = false, ctxTokens = 0, turns = 0, modelUsed = null, resultText = '';
     const handleLine = line => {
       if (!line.trim()) return;
       let obj;
@@ -310,7 +355,8 @@ function startJob(res, { kind, user, run, onFinish, afterEnd }) {
         const c = (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0);
         if (c) ctxTokens = c;
       }
-      if (obj.type === 'result') turns = obj.num_turns || 0;
+      if (obj.type === 'system' && obj.model) modelUsed = obj.model;
+      if (obj.type === 'result') { turns = obj.num_turns || 0; resultText = String(obj.result || ''); }
       if (obj.type === 'result') {
         resultOk = !obj.is_error && (!obj.subtype || obj.subtype === 'success');
         if (!resultOk && tokens.AUTH_ERR.test(String(obj.result || ''))) authReason = String(obj.result).slice(0, 200);
@@ -338,7 +384,7 @@ function startJob(res, { kind, user, run, onFinish, afterEnd }) {
       if (code !== 0 && code !== null && !job.stopped) errs.push(`[${agent}] Claude Code thoát với mã ${code}`);
       const ok = code === 0 && resultOk && !job.stopped;
       if (ok) authReason = null;
-      resolve({ ok, code, sessionId: sid, stopped: job.stopped, errs, authReason, ctxTokens, turns });
+      resolve({ ok, code, sessionId: sid, stopped: job.stopped, errs, authReason, ctxTokens, turns, model: modelUsed, resultText });
     });
     child.stdin.end(prompt);
   });
@@ -469,6 +515,8 @@ function runTeam(res, body, user) {
       if (!st) return json(res, 404, { error: 'Không tìm thấy quy trình để tiếp tục.' });
       if (st.status === 'done') return json(res, 400, { error: 'Quy trình này đã hoàn thành.' });
       st.resumed = true;
+      // Đang chờ duyệt: có góp ý → làm lại bước đó theo góp ý; không có → coi như duyệt
+      if (st.awaitingReview && String(body.revise || '').trim()) st.reviseNote = String(body.revise).trim().slice(0, 4000);
     } else {
       st = pipeline.create(message, user);
     }
@@ -492,9 +540,9 @@ function runTeam(res, body, user) {
 }
 
 // ---------- Tool Doctor ----------
-const TOOL_JS = ['server.js', 'launcher.js', 'auth.js', 'pipeline.js', 'tokens.js', 'bugs.js', 'guard.js', 'router.js', 'template-sync.js', 'analyze-usage.js', 'history.js', 'lessons.js'];
+const TOOL_JS = ['server.js', 'launcher.js', 'auth.js', 'pipeline.js', 'tokens.js', 'bugs.js', 'guard.js', 'router.js', 'template-sync.js', 'analyze-usage.js', 'history.js', 'lessons.js', 'eval.js', 'projects.js', 'profile.js', 'chats.js'];
 const usage = require('./analyze-usage');
-const BACKUP_ITEMS = [...TOOL_JS, 'lessons-guide.md', 'start.js', 'autostart.js', 'start.cmd', 'start.sh', 'CLAUDE.md', 'public', 'template', '.claude/agents', '.claude/skills'].filter((x, i, a) => a.indexOf(x) === i);
+const BACKUP_ITEMS = [...TOOL_JS, 'lessons-guide.md', 'review-rubric.md', 'eval', 'projects.json', 'start.js', 'autostart.js', 'start.cmd', 'start.sh', 'CLAUDE.md', 'public', 'template', '.claude/agents', '.claude/skills'].filter((x, i, a) => a.indexOf(x) === i);
 const WATCH_SKIP = new Set(['node_modules', 'logs', 'backups', 'workspace', '.env', '.git', 'vendor', 'data']);
 
 function makeBackup() {
@@ -532,7 +580,7 @@ function buildOptimizePrompt(body, backupDir) {
     body.note ? `Ghi chú của người dùng: ${String(body.note).slice(0, 1000)}` : '',
     `- Thư mục dự án của đội agent (WORKSPACE): ${WORKSPACE}`,
     `- Bản sao lưu trước khi sửa: ${rel(backupDir)}`,
-    `- Cấu hình hiện tại: MAX_FIX_ROUNDS=${process.env.MAX_FIX_ROUNDS || '(mặc định 10)'}, CONTEXT_RESET_TOKENS=${process.env.CONTEXT_RESET_TOKENS || '(mặc định 120000)'}, QUALITY_GATE=${process.env.QUALITY_GATE || 'strict'}, model: ${['LEADER', 'BA', 'BACKEND', 'FRONTEND', 'TESTER', 'DEVOPS'].map(a => `${a}=${process.env['MODEL_' + a] || 'mặc định'}`).join(', ')}`,
+    `- Cấu hình hiện tại: MAX_FIX_ROUNDS=${process.env.MAX_FIX_ROUNDS || '(mặc định 10)'}, CONTEXT_RESET_TOKENS=${process.env.CONTEXT_RESET_TOKENS || '(mặc định 120000)'}, QUALITY_GATE=${process.env.QUALITY_GATE || 'strict'}, MODEL_PRESET=${MODEL_PRESET}, model: ${['LEADER', 'BA', 'BACKEND', 'FRONTEND', 'TESTER', 'DEVOPS', 'REVIEWER'].map(a => `${a}=${modelFor(a.toLowerCase()) || 'mặc định'}`).join(', ')}, REVIEW_GATE=${process.env.REVIEW_GATE ?? 'ba,design'}, DOC_REVIEW=${process.env.DOC_REVIEW || 'warn'}`,
     '',
     'Kết thúc bằng báo cáo ngắn tiếng Việt: top chỗ tốn token, đã tối ưu gì (file), đề xuất người dùng tự làm, ước tính tiết kiệm.',
   ].filter(Boolean).join('\n');
@@ -684,10 +732,10 @@ function json(res, code, data) {
   res.end(JSON.stringify(data));
 }
 
-function readBody(req) {
+function readBody(req, limit = 1e6) {
   return new Promise((resolve, reject) => {
     let b = '';
-    req.on('data', c => { b += c; if (b.length > 1e6) req.destroy(); });
+    req.on('data', c => { b += c; if (b.length > limit) req.destroy(); });
     req.on('end', () => { try { resolve(b ? JSON.parse(b) : {}); } catch (e) { reject(e); } });
   });
 }
@@ -764,7 +812,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === 'GET' && url.pathname === '/api/info') {
       return json(res, 200, {
-        workspace: WORKSPACE, claudeBin: CLAUDE_BIN,
+        workspace: WORKSPACE, project: (({ id, name }) => ({ id, name }))(projects.current()), claudeBin: CLAUDE_BIN,
         hasToken: tokens.hasAny(), token: tokens.current()?.label || null,
         busy: Boolean(current), busyKind: current?.kind || null,
         autoFix: AUTO_FIX, launcher: UNDER_LAUNCHER, permission: PERMISSION_LEVEL,
@@ -797,9 +845,71 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && url.pathname === '/api/stop') { stopJob(current); return json(res, 200, { ok: true }); }
     if (req.method === 'GET' && url.pathname === '/api/pipeline/latest') {
       const st = pipeline.latest();
-      return json(res, 200, st ? { slug: st.slug, task: st.task, status: st.status, stage: st.stage, round: st.round, error: st.error || null, updatedAt: st.updatedAt } : {});
+      return json(res, 200, st ? { slug: st.slug, task: st.task, status: st.status, stage: st.stage, round: st.round, error: st.error || null, updatedAt: st.updatedAt,
+        reviewStage: st.awaitingReview || null, dir: `docs/features/${st.slug}` } : {});
     }
     if (req.method === 'GET' && url.pathname === '/api/pipeline/list') return json(res, 200, { features: pipeline.list() });
+    // ---------- dự án (chọn: mọi người dùng; thêm/xoá: Super Admin) ----------
+    if (req.method === 'GET' && url.pathname === '/api/projects') {
+      return json(res, 200, { projects: projects.list(), current: projects.current().id, canManage: user.role === 'superadmin',
+        types: Object.fromEntries(Object.entries(profiles.TYPES).map(([k, v]) => [k, v.label])) });
+    }
+    if (req.method === 'POST' && ['/api/projects', '/api/projects/select', '/api/projects/delete'].includes(url.pathname)) {
+      const body = await readBody(req);
+      if (current) return json(res, 409, { error: 'Đang có việc chạy. Hãy đợi xong hoặc bấm Dừng rồi mới đổi dự án.' });
+      try {
+        if (url.pathname === '/api/projects/select') {
+          const p = projects.select(body.id);
+          useWorkspace(p.path);
+          return json(res, 200, { ok: true, project: p, projects: projects.list() });
+        }
+        if (user.role !== 'superadmin') return json(res, 403, { error: 'Chỉ Super Admin mới thêm/xoá được dự án.' });
+        if (url.pathname === '/api/projects') {
+          const p = projects.add({ name: body.name, path: body.path });
+          adoptProject(p.path, body.type);
+          if (body.select) { projects.select(p.id); useWorkspace(p.path); }
+          return json(res, 200, { ok: true, project: p, projects: projects.list() });
+        }
+        const wasCurrent = projects.current().id === body.id;
+        projects.remove(body.id);
+        if (wasCurrent) useWorkspace(projects.current().path);
+        return json(res, 200, { ok: true, projects: projects.list() });
+      } catch (e) { return json(res, 400, { error: e.message }); }
+    }
+    // ---------- lịch sử trò chuyện (của người dùng đang đăng nhập, trong dự án đang chọn) ----------
+    if (url.pathname.startsWith('/api/chats')) {
+      const pid = projects.current().id, who = user.username;
+      try {
+        if (req.method === 'GET' && url.pathname === '/api/chats') return json(res, 200, { projectId: pid, chats: chats.list(pid, who) });
+        if (req.method === 'GET' && url.pathname === '/api/chats/get') return json(res, 200, { projectId: pid, chat: chats.get(pid, who, url.searchParams.get('id')) });
+        if (req.method === 'POST') {
+          const body = await readBody(req, 4e6);  // cuộc trò chuyện dài có thể vài MB
+          if (url.pathname === '/api/chats/save') return json(res, 200, { ok: true, projectId: pid, ...chats.save(pid, who, body) });
+          if (url.pathname === '/api/chats/rename') return json(res, 200, { ok: true, ...chats.rename(pid, who, body.id, body.title) });
+          if (url.pathname === '/api/chats/delete') { chats.remove(pid, who, body.id); return json(res, 200, { ok: true }); }
+        }
+        return json(res, 404, { error: 'Not found' });
+      } catch (e) { return json(res, 400, { error: e.message }); }
+    }
+    // Hồ sơ dự án đang chọn (.aidt/project.json)
+    if (req.method === 'GET' && url.pathname === '/api/project-profile') {
+      const r = profiles.read(WORKSPACE);
+      let raw = null;
+      try { raw = fs.readFileSync(profiles.fileOf(WORKSPACE), 'utf8'); } catch {}
+      return json(res, 200, { ...r, raw, testers: profiles.TESTERS,
+        types: Object.fromEntries(Object.entries(profiles.TYPES).map(([k, v]) => [k, { label: v.label, parts: v.parts, tester: v.tester, deploy: v.deploy, db: v.db }])) });
+    }
+    if (req.method === 'POST' && url.pathname === '/api/project-profile') {
+      const body = await readBody(req);
+      if (current) return json(res, 409, { error: 'Đang có việc chạy. Hãy đợi xong rồi mới sửa hồ sơ dự án.' });
+      try { return json(res, 200, { ok: true, profile: profiles.write(WORKSPACE, body.profile || {}) }); }
+      catch (e) { return json(res, 400, { error: e.message }); }
+    }
+    // Đánh giá chất lượng đội agent (chỉ đọc pipeline.json/bugs/log, ghi logs/eval-report.md)
+    if (req.method === 'GET' && url.pathname === '/api/eval') {
+      try { return json(res, 200, evaluation.build({ workspace: WORKSPACE, root: ROOT })); }
+      catch (e) { return json(res, 500, { error: e.message }); }
+    }
     if (req.method === 'GET' && url.pathname === '/api/files') { ensureWorkspace(); return json(res, 200, { files: listTree(WORKSPACE) }); }
     if (req.method === 'GET' && url.pathname === '/api/file') {
       const p = safePath(url.searchParams.get('p'));
@@ -862,7 +972,7 @@ server.listen(PORT, HOST, () => {
   }
   console.log('');
   console.log('  AI Dev Team đang chạy:  http://localhost:' + PORT);
-  console.log('  Thư mục dự án:          ' + WORKSPACE);
+  console.log('  Thư mục dự án:          ' + WORKSPACE + ` (${projects.current().name})`);
   console.log('  Claude Code:            ' + CLAUDE_BIN);
   console.log('  Quyền agent:            ' + (PERMISSION_LEVEL === 'safe' ? 'safe (chỉ lệnh trong danh sách)' : 'full (mọi lệnh trừ danh sách cấm)'));
   console.log('  Tool Doctor tự sửa:     ' + (AUTO_FIX ? 'bật' : 'tắt'));

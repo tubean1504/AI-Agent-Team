@@ -1,0 +1,14 @@
+{
+  "id": "product-cart",
+  "title": "Danh sách sản phẩm và giỏ hàng",
+  "task": "Làm tính năng bán hàng đơn giản: danh sách sản phẩm (tên, giá, ảnh, tồn kho) có phân trang, thêm vào giỏ, sửa số lượng, xoá khỏi giỏ, hiển thị tổng tiền.",
+  "acceptance": [
+    "Danh sách sản phẩm có phân trang, hiển thị tên, giá, ảnh, tồn kho",
+    "Thêm vào giỏ cập nhật số lượng trên giỏ ngay",
+    "Không cho số lượng trong giỏ vượt tồn kho hoặc nhỏ hơn 1",
+    "Xoá sản phẩm khỏi giỏ được",
+    "Tổng tiền tính đúng theo giá × số lượng, cập nhật khi đổi số lượng",
+    "Giỏ hàng vẫn còn sau khi tải lại trang",
+    "Giao diện dùng được ở mobile 390px và desktop 1280px"
+  ]
+}

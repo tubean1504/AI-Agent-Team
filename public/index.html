@@ -28,7 +28,7 @@
     <div class="w-8 h-8 rounded-lg bg-indigo-600 text-white grid place-items-center font-bold">AI</div>
     <div>
       <div class="font-semibold leading-tight">AI Dev Team</div>
-      <div id="wsPath" class="text-xs text-slate-500 leading-tight truncate max-w-[50vw]">Đang tải…</div>
+      <button id="wsPath" class="block text-left text-xs text-slate-500 leading-tight truncate max-w-[50vw] hover:underline" title="Chọn / thêm dự án">Đang tải…</button>
     </div>
   </div>
   <div class="flex-1"></div>
@@ -55,8 +55,10 @@
       <button id="btnLogout" class="w-full text-left px-4 py-2 hover:bg-slate-50 text-rose-600">↩ Đăng xuất</button>
     </div>
   </div>
+  <button id="btnChats" class="text-sm px-3 py-2 rounded-lg border border-slate-300 hover:bg-slate-100"
+          title="Xem lại và mở tiếp các cuộc trò chuyện cũ của dự án này">🕘 Lịch sử</button>
   <button id="btnNew" class="text-sm px-3 py-2 rounded-lg border border-slate-300 hover:bg-slate-100"
-          title="Bắt đầu cuộc trò chuyện mới (agent sẽ không nhớ nội dung cũ)">+ Trò chuyện mới</button>
+          title="Bắt đầu cuộc trò chuyện mới (cuộc hiện tại được lưu trong Lịch sử)">+ Trò chuyện mới</button>
 </header>
 
 <div class="flex-1 flex min-h-0">
@@ -249,6 +251,81 @@
   </div>
 </div>
 
+<!-- Lịch sử trò chuyện -->
+<div id="chatsDlg" class="hidden fixed inset-0 z-50 bg-black/40 p-4 grid place-items-center">
+  <div class="bg-white rounded-2xl shadow-xl w-full max-w-3xl max-h-[90vh] overflow-auto scrollbar-thin">
+    <div class="flex items-center justify-between px-6 py-4 border-b">
+      <h3 class="text-lg font-semibold">🕘 Lịch sử trò chuyện</h3>
+      <button id="chatsClose" class="px-3 py-1 rounded-lg hover:bg-slate-100">Đóng ✕</button>
+    </div>
+    <div class="p-6 space-y-3">
+      <p class="text-sm text-slate-600">Các cuộc trò chuyện của bạn trong <b id="chatsProject">dự án này</b>. Mở lại để xem và nhắn tiếp: Trợ lý nhớ đúng ngữ cảnh cuộc đó.
+        Mỗi dự án có lịch sử riêng; người dùng khác không xem được lịch sử của bạn.</p>
+      <ul id="chatList" class="space-y-2"></ul>
+      <p id="chatMsg" class="text-sm"></p>
+    </div>
+  </div>
+</div>
+
+<!-- Dự án -->
+<div id="projectsDlg" class="hidden fixed inset-0 z-50 bg-black/40 p-4 grid place-items-center">
+  <div class="bg-white rounded-2xl shadow-xl w-full max-w-3xl max-h-[90vh] overflow-auto scrollbar-thin">
+    <div class="flex items-center justify-between px-6 py-4 border-b">
+      <h3 class="text-lg font-semibold">📂 Dự án</h3>
+      <button id="projectsClose" class="px-3 py-1 rounded-lg hover:bg-slate-100">Đóng ✕</button>
+    </div>
+    <div class="p-6 space-y-6">
+      <p class="text-sm text-slate-600">Đội agent luôn làm việc trên <b>dự án đang chọn</b> (code, tài liệu, bug, bài học, Docker, lịch sử đều theo dự án đó).
+        Đổi dự án khi không có việc đang chạy. Xoá khỏi danh sách <b>không xoá file</b> trên máy.</p>
+      <section>
+        <h4 class="font-semibold mb-3">Danh sách</h4>
+        <ul id="prjList" class="space-y-2"></ul>
+        <p id="prjMsg" class="text-sm mt-2"></p>
+      </section>
+      <section class="border-t pt-6">
+        <h4 class="font-semibold mb-1">Hồ sơ dự án đang chọn</h4>
+        <p class="text-xs text-slate-500 mb-3">Lưu ở <code>.aidt/project.json</code>. Quy trình dựa vào đây để bỏ bước thừa (vd dự án chỉ có API thì không có Frontend), chọn cách kiểm thử và Docker.
+          Chưa có hồ sơ thì BA sẽ đề xuất ở lượt đầu để bạn duyệt.</p>
+        <form id="pfForm" class="grid sm:grid-cols-2 gap-3" novalidate>
+          <div class="sm:col-span-2"><label class="block text-sm font-medium mb-1" for="pfType">Loại dự án</label>
+            <select id="pfType" class="w-full h-11 rounded-xl border border-slate-300 px-3"></select></div>
+          <div><label class="block text-sm font-medium mb-1" for="pfBackend">Thư mục phần backend <span class="text-xs text-slate-500">(trống = không có)</span></label>
+            <input id="pfBackend" class="w-full h-11 rounded-xl border border-slate-300 px-3 font-mono" placeholder="backend" /></div>
+          <div><label class="block text-sm font-medium mb-1" for="pfFrontend">Thư mục phần frontend / app <span class="text-xs text-slate-500">(trống = không có)</span></label>
+            <input id="pfFrontend" class="w-full h-11 rounded-xl border border-slate-300 px-3 font-mono" placeholder="frontend" /></div>
+          <div><label class="block text-sm font-medium mb-1" for="pfTester">Cách kiểm thử</label>
+            <select id="pfTester" class="w-full h-11 rounded-xl border border-slate-300 px-3"></select></div>
+          <div><label class="block text-sm font-medium mb-1" for="pfDb">Database</label>
+            <input id="pfDb" class="w-full h-11 rounded-xl border border-slate-300 px-3" placeholder="mysql | postgres | sqlite | none" /></div>
+          <div class="sm:col-span-2"><label class="block text-sm font-medium mb-1" for="pfStack">Stack <span class="text-xs text-slate-500">(không bắt buộc)</span></label>
+            <input id="pfStack" class="w-full h-11 rounded-xl border border-slate-300 px-3" placeholder="vd Laravel 11 + Vue 3 + MySQL" /></div>
+          <div class="sm:col-span-2"><label class="block text-sm font-medium mb-1" for="pfNotes">Ghi chú cho đội agent <span class="text-xs text-slate-500">(không bắt buộc)</span></label>
+            <textarea id="pfNotes" rows="2" class="w-full rounded-xl border border-slate-300 p-3 text-sm" placeholder="vd Bot LINE dùng Messaging API, không đổi cấu trúc thư mục app/"></textarea></div>
+          <label class="sm:col-span-2 flex items-center gap-2 text-sm"><input id="pfDeploy" type="checkbox" class="w-4 h-4" /> Có bước đóng gói Docker</label>
+          <div class="sm:col-span-2 flex items-center gap-3"><button id="pfSave" class="h-11 px-5 rounded-xl bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50">💾 Lưu hồ sơ</button>
+            <span id="pfState" class="text-xs text-slate-500"></span></div>
+          <p id="pfMsg" class="sm:col-span-2 text-sm"></p>
+        </form>
+      </section>
+      <section id="prjAddBox" class="border-t pt-6 hidden">
+        <h4 class="font-semibold mb-3">Thêm dự án</h4>
+        <form id="prjForm" class="grid sm:grid-cols-2 gap-3" novalidate>
+          <div><label class="block text-sm font-medium mb-1" for="prjName">Tên dự án</label>
+            <input id="prjName" class="w-full h-11 rounded-xl border border-slate-300 px-3" placeholder="vd Shop online" /></div>
+          <div><label class="block text-sm font-medium mb-1" for="prjTypeNew">Loại dự án</label>
+            <select id="prjTypeNew" class="w-full h-11 rounded-xl border border-slate-300 px-3"><option value="">Để BA tự đề xuất</option></select></div>
+          <div class="sm:col-span-2"><label class="block text-sm font-medium mb-1" for="prjPath">Thư mục trên máy (đường dẫn tuyệt đối, chưa có sẽ được tạo)</label>
+            <input id="prjPath" class="w-full h-11 rounded-xl border border-slate-300 px-3 font-mono" placeholder="D:\Projects\shop  hoặc  /home/ban/projects/shop" /></div>
+          <p class="sm:col-span-2 text-xs text-slate-500">Dự án có sẵn code: công cụ thêm <code>.claude/</code>, <code>CLAUDE.md</code>, <code>docs/</code>, <code>.aidt/</code> vào thư mục.
+            Nếu dự án đã có <code>CLAUDE.md</code> riêng, bản gốc được giữ ở <code>CLAUDE.project.md</code> và agent vẫn tuân thủ.</p>
+          <label class="sm:col-span-2 flex items-center gap-2 text-sm"><input id="prjSelectNew" type="checkbox" class="w-4 h-4" checked /> Chọn dự án này ngay</label>
+          <div class="sm:col-span-2"><button id="prjAdd" class="h-11 px-5 rounded-xl bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50">+ Thêm dự án</button></div>
+        </form>
+      </section>
+    </div>
+  </div>
+</div>
+
 <!-- Docker -->
 <div id="dockerDlg" class="hidden fixed inset-0 z-50 bg-black/40 p-4 grid place-items-center">
   <div class="bg-white rounded-2xl shadow-xl w-full max-w-4xl max-h-[90vh] overflow-auto scrollbar-thin">
@@ -420,7 +497,25 @@ function scrollToLatest() {
   setTimeout(scrollDown, 150);
   setTimeout(scrollDown, 600);
 }
-function save() {
+// Lưu cuộc trò chuyện: localStorage (khôi phục nhanh khi tải lại trang) + server (Lịch sử, tách theo dự án / người dùng)
+let chatTimer = null, chatChain = Promise.resolve();
+function chatTitle() {
+  const t = $('messages').querySelector('.justify-end > div')?.textContent || '';
+  return t.replace(/\s+/g, ' ').trim().slice(0, 80) || `Trò chuyện ${new Date().toLocaleString('vi-VN')}`;
+}
+function saveChatNow() {
+  clearTimeout(chatTimer); chatTimer = null;
+  const html = $('messages').innerHTML;
+  if (!html.trim()) return chatChain;
+  const body = { id: st.chatId, title: chatTitle(), html, steps: st.steps, stageTitle: st.stageTitle, round: st.round, lastSlug: st.lastSlug, sessionId: st.sessionId };
+  chatChain = chatChain.then(() => api('/api/chats/save', body)).then(r => {
+    if (r?.id) { st.chatId = r.id; localStorage.setItem('chatId', r.id); }
+  }).catch(e => console.warn('Không lưu được lịch sử trò chuyện:', e.message));
+  return chatChain;
+}
+function save(localOnly) {
+  if (st.chatId) localStorage.setItem('chatId', st.chatId); else localStorage.removeItem('chatId');
+  if (!localOnly) { clearTimeout(chatTimer); chatTimer = setTimeout(saveChatNow, 1200); }
   localStorage.setItem('chatHtml', $('messages').innerHTML);
   localStorage.setItem('steps', JSON.stringify(st.steps));
   localStorage.setItem('sessionId', st.sessionId);
@@ -543,6 +638,19 @@ function describeTool(name, input = {}) {
 function resumeBtn(slug) {
   return slug ? `<button class="btn-resume mt-2 px-3 py-1.5 rounded-lg bg-indigo-600 text-white hover:bg-indigo-700" data-slug="${esc(slug)}">▶ Tiếp tục quy trình</button>` : '';
 }
+// Điểm dừng duyệt (REVIEW_GATE): xem tài liệu → Duyệt & chạy tiếp, hoặc góp ý để agent làm lại bước đó
+const REVIEW_NAME = { ba: 'spec của BA', design: 'thiết kế của Leader' };
+function reviewBox(slug, stage, dir, files) {
+  const links = (files || []).map(f => f.startsWith('@/') ? `<button class="file underline font-medium mr-2" data-p="${esc(f.slice(2))}">${esc(f.slice(2))}</button>`
+    : `<button class="file underline font-medium mr-2" data-p="${esc(dir)}/${esc(f)}">${esc(f)}</button>`).join('');
+  return `🔍 <b>Chờ bạn duyệt ${esc(REVIEW_NAME[stage] || stage)}</b> trước khi chạy tiếp (sửa ở bước này rẻ hơn nhiều so với sửa sau khi đã code).
+    ${links ? `<div class="mt-1">Tài liệu: ${links}</div>` : ''}
+    <textarea class="review-note mt-2 w-full p-2 rounded-lg border border-slate-300 text-sm text-slate-800" rows="2" placeholder="Góp ý (không bắt buộc): ví dụ thêm AC cho trường hợp ..., bỏ phần ..."></textarea>
+    <div class="mt-2 flex gap-2 flex-wrap">
+      <button class="btn-approve px-3 py-1.5 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700" data-slug="${esc(slug)}">✅ Duyệt & chạy tiếp</button>
+      <button class="btn-revise px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-slate-800 hover:bg-slate-100" data-slug="${esc(slug)}">✏️ Làm lại theo góp ý</button>
+    </div>`;
+}
 const STAGE_NAME = { ba: 'BA phân tích', design: 'Leader thiết kế', build: 'Backend & Frontend xây dựng', integrate: 'Ghép UI + API', test: 'Tester kiểm thử', fixloop: 'Vòng sửa lỗi', deploy: 'DevOps đóng gói Docker', summary: 'Tổng kết' };
 
 function handle(ev) {
@@ -587,6 +695,8 @@ function handle(ev) {
         st.lastSlug = null;
         addNotice(`✅ <b>Hoàn thành tính năng.</b> Bug: ${b.total || 0} (đã xác nhận sửa ${b.verified || 0}, còn mở ${b.open || 0}).
           Xem <button class="file underline font-medium" data-p="${esc(ev.dir)}/summary.md">summary.md</button> để biết cách chạy thử.`);
+      } else if (ev.status === 'review') {
+        addNotice(reviewBox(ev.slug, ev.reviewStage, ev.dir, ev.files));
       } else if (ev.status === 'stopped') {
         addNotice(`⏹ Quy trình đã dừng. Bạn có thể tiếp tục từ bước đang dở.<br>${resumeBtn(ev.slug)}`, 'error');
       } else {
@@ -870,7 +980,8 @@ $('btnAccount').onclick = () => openAccount(false);
 $('accountClose').onclick = () => $('accountDlg').classList.add('hidden');
 $('btnLogout').onclick = async () => {
   await api('/api/auth/logout').catch(() => {});
-  ['chatHtml', 'steps', 'sessionId'].forEach(k => localStorage.removeItem(k));
+  await saveChatNow();
+  ['chatHtml', 'steps', 'sessionId', 'chatId', 'chatProject', 'stageTitle', 'round', 'lastSlug'].forEach(k => localStorage.removeItem(k));
   location.href = '/login';
 };
 
@@ -989,6 +1100,96 @@ async function loadTokens() {
   if (!r.ok) return msg('tokMsg', d.error || 'Không tải được danh sách token');
   renderTokens(d.tokens);
 }
+// ---------- dự án + hồ sơ dự án ----------
+let PF = null;  // dữ liệu /api/project-profile (types, testers)
+function renderProjects(d) {
+  $('prjAddBox').classList.toggle('hidden', !d.canManage);
+  $('prjList').innerHTML = d.projects.map(p => `<li class="rounded-xl border ${p.current ? 'border-indigo-400 bg-indigo-50' : 'border-slate-200'} px-4 py-3">
+    <div class="flex flex-wrap items-center gap-2">
+      <span class="font-medium">${esc(p.name)}</span>
+      ${p.current ? '<span class="text-xs px-2 py-0.5 rounded bg-indigo-600 text-white">Đang chọn</span>' : ''}
+      ${p.exists ? '' : '<span class="text-xs px-2 py-0.5 rounded bg-amber-100 text-amber-800">Thư mục chưa có (sẽ tạo khi chọn)</span>'}
+      <span class="flex-1"></span>
+      ${p.current ? '' : `<button class="prj-use text-sm text-indigo-600 hover:underline" data-id="${esc(p.id)}">Chọn dự án này</button>`}
+      ${d.canManage && !p.builtin ? `<button class="prj-del text-sm text-rose-600 hover:underline" data-id="${esc(p.id)}" data-name="${esc(p.name)}">Bỏ khỏi danh sách</button>` : ''}
+    </div>
+    <div class="text-xs text-slate-500 mt-1 font-mono break-all">${esc(p.path)}</div>
+  </li>`).join('');
+  const opts = Object.entries(d.types).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('');
+  $('prjTypeNew').innerHTML = '<option value="">Để BA tự đề xuất</option>' + opts;
+}
+function fillProfileFields(p) {
+  $('pfType').value = p.type; $('pfBackend').value = p.parts.backend || ''; $('pfFrontend').value = p.parts.frontend || '';
+  $('pfTester').value = p.tester; $('pfDb').value = p.db || ''; $('pfDeploy').checked = Boolean(p.deploy);
+}
+async function loadProfile() {
+  const r = await fetch('/api/project-profile', { cache: 'no-store' });
+  PF = await r.json();
+  if (!r.ok) return msg('pfMsg', PF.error || 'Không tải được hồ sơ dự án');
+  $('pfType').innerHTML = Object.entries(PF.types).map(([k, v]) => `<option value="${k}">${esc(v.label)}</option>`).join('');
+  $('pfTester').innerHTML = Object.entries(PF.testers).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('');
+  fillProfileFields(PF.profile);
+  $('pfStack').value = PF.profile.stack || ''; $('pfNotes').value = PF.profile.notes || '';
+  $('pfState').textContent = PF.error ? `⚠️ File hiện tại lỗi: ${PF.error}` : PF.exists ? 'Đã có hồ sơ.' : 'Chưa có hồ sơ: đang dùng mặc định "fullstack" (BA sẽ đề xuất ở lượt đầu).';
+}
+async function loadProjects() {
+  const r = await fetch('/api/projects', { cache: 'no-store' });
+  const d = await r.json();
+  if (!r.ok) return msg('prjMsg', d.error || 'Không tải được danh sách dự án');
+  renderProjects(d);
+  loadProfile();
+}
+function openProjects() { $('prjMsg').textContent = ''; $('pfMsg').textContent = ''; $('projectsDlg').classList.remove('hidden'); loadProjects(); }
+$('wsPath').onclick = openProjects;
+$('projectsClose').onclick = () => $('projectsDlg').classList.add('hidden');
+$('pfType').onchange = () => { const t = PF?.types[$('pfType').value]; if (t) fillProfileFields({ type: $('pfType').value, ...t }); };
+$('pfForm').onsubmit = async e => {
+  e.preventDefault();
+  const type = $('pfType').value, t = PF.types[type];
+  // Chỉ gửi phần khác mặc định của loại dự án
+  const prof = { type }, parts = {};
+  const be = $('pfBackend').value.trim() || null, fe = $('pfFrontend').value.trim() || null;
+  if (be !== t.parts.backend) parts.backend = be;
+  if (fe !== t.parts.frontend) parts.frontend = fe;
+  if (Object.keys(parts).length) prof.parts = parts;
+  if ($('pfTester').value !== t.tester) prof.tester = $('pfTester').value;
+  if ($('pfDeploy').checked !== t.deploy) prof.deploy = $('pfDeploy').checked;
+  if ($('pfDb').value.trim() && $('pfDb').value.trim() !== t.db) prof.db = $('pfDb').value.trim();
+  if ($('pfStack').value.trim()) prof.stack = $('pfStack').value.trim();
+  if ($('pfNotes').value.trim()) prof.notes = $('pfNotes').value.trim();
+  $('pfSave').disabled = true;
+  try { await api('/api/project-profile', { profile: prof }); msg('pfMsg', '✔ Đã lưu hồ sơ dự án.', true); loadProfile(); }
+  catch (err) { msg('pfMsg', err.message); }
+  finally { $('pfSave').disabled = false; }
+};
+$('prjForm').onsubmit = async e => {
+  e.preventDefault();
+  const name = $('prjName').value.trim(), dir = $('prjPath').value.trim();
+  if (!name || !dir) return msg('prjMsg', 'Hãy nhập tên dự án và thư mục.');
+  $('prjAdd').disabled = true;
+  try {
+    const sel = $('prjSelectNew').checked;
+    await api('/api/projects', { name, path: dir, type: $('prjTypeNew').value || null, select: sel });
+    if (sel) return location.reload();
+    $('prjName').value = ''; $('prjPath').value = '';
+    msg('prjMsg', '✔ Đã thêm dự án.', true); loadProjects();
+  } catch (err) { msg('prjMsg', err.message); }
+  finally { $('prjAdd').disabled = false; }
+};
+document.addEventListener('click', async e => {
+  const u = e.target.closest('.prj-use');
+  if (u) {
+    if (st.busy) return alert('Đang có việc chạy. Hãy đợi xong hoặc bấm Dừng.');
+    try { await api('/api/projects/select', { id: u.dataset.id }); location.reload(); } catch (err) { msg('prjMsg', err.message); }
+    return;
+  }
+  const d = e.target.closest('.prj-del');
+  if (d) {
+    if (!confirm(`Bỏ dự án "${d.dataset.name}" khỏi danh sách? File trên máy KHÔNG bị xoá.`)) return;
+    try { await api('/api/projects/delete', { id: d.dataset.id }); loadProjects(); } catch (err) { msg('prjMsg', err.message); }
+  }
+});
+
 function openTokens() { $('userMenu').classList.add('hidden'); $('tokMsg').textContent = ''; $('tokensDlg').classList.remove('hidden'); loadTokens(); }
 $('btnTokens').onclick = openTokens;
 $('tokensClose').onclick = () => $('tokensDlg').classList.add('hidden');
@@ -1094,6 +1295,18 @@ document.addEventListener('click', e => {
     runJob('run', '/api/run', { mode: 'resume', slug: br.dataset.slug });
     return;
   }
+  const ba = e.target.closest('.btn-approve, .btn-revise');
+  if (ba) {
+    if (st.busy) return alert('Đang có việc chạy. Hãy đợi xong hoặc bấm Dừng.');
+    const box = ba.closest('div').parentElement;
+    const note = (box.querySelector('.review-note')?.value || '').trim();
+    const revise = ba.classList.contains('btn-revise');
+    if (revise && !note) { box.querySelector('.review-note')?.focus(); return alert('Hãy nhập góp ý để agent biết cần sửa gì.'); }
+    document.querySelectorAll('.btn-approve, .btn-revise, .btn-resume').forEach(x => x.remove());
+    hideEmpty();
+    runJob('run', '/api/run', revise ? { mode: 'resume', slug: ba.dataset.slug, revise: note } : { mode: 'resume', slug: ba.dataset.slug });
+    return;
+  }
   const bf = e.target.closest('.btn-force');
   if (bf) {
     if (st.busy) return alert('Đang có việc chạy. Hãy đợi xong hoặc bấm Dừng.');
@@ -1116,13 +1329,77 @@ $('btnStop').onclick = async () => {
   await fetch('/api/stop', { method: 'POST' });
   addActivity(st.runKind === 'doctor' ? 'doctor' : 'leader', '⏹ Đang dừng tất cả các session…', 'error');
 };
-$('btnNew').onclick = () => {
+// Hiển thị một cuộc trò chuyện (null = cuộc mới trống)
+function applyChat(c) {
+  st.chatId = c?.id || null; st.sessionId = c?.sessionId || '';
+  st.steps = c?.steps || {}; st.stageTitle = c?.stageTitle || {}; st.round = c?.round || 0; st.lastSlug = c?.lastSlug || null;
+  for (const k in st.steps) if (st.steps[k] === 'run') st.steps[k] = 'wait';
+  $('messages').innerHTML = c?.html || '';
+  if (c?.html) hideEmpty(); else $('empty').classList.remove('hidden');
+  renderPipeline(); save(true); scrollToLatest();
+}
+$('btnNew').onclick = async () => {
   if (st.busy) return alert('Đội đang làm việc. Hãy bấm Dừng trước.');
-  if (!confirm('Bắt đầu cuộc trò chuyện mới? Đội agent sẽ không nhớ nội dung cũ (code và tài liệu vẫn giữ nguyên).')) return;
-  st.sessionId = ''; st.steps = {}; st.stageTitle = {}; st.round = 0;
-  $('messages').innerHTML = ''; $('empty').classList.remove('hidden');
-  renderPipeline(); save();
+  if (!confirm('Bắt đầu cuộc trò chuyện mới? Cuộc hiện tại được lưu trong 🕘 Lịch sử (code và tài liệu vẫn giữ nguyên).')) return;
+  await saveChatNow();
+  applyChat(null);
 };
+const fmtWhen = iso => { try { return new Date(iso).toLocaleString('vi-VN'); } catch { return iso; } };
+async function loadChats() {
+  const r = await fetch('/api/chats', { cache: 'no-store' });
+  const d = await r.json();
+  if (!r.ok) return msg('chatMsg', d.error || 'Không tải được lịch sử');
+  $('chatList').innerHTML = d.chats.length ? d.chats.map(c => `<li class="rounded-xl border ${c.id === st.chatId ? 'border-indigo-400 bg-indigo-50' : 'border-slate-200'} px-4 py-3">
+    <div class="flex flex-wrap items-center gap-2">
+      <span class="font-medium min-w-0 break-all">${esc(c.title)}</span>
+      ${c.id === st.chatId ? '<span class="text-xs px-2 py-0.5 rounded bg-indigo-600 text-white">Đang mở</span>' : ''}
+      <span class="flex-1"></span>
+      ${c.id === st.chatId ? '' : `<button class="chat-open text-sm text-indigo-600 hover:underline" data-id="${esc(c.id)}">Mở</button>`}
+      <button class="chat-rename text-sm text-indigo-600 hover:underline" data-id="${esc(c.id)}" data-title="${esc(c.title)}">Đổi tên</button>
+      <button class="chat-del text-sm text-rose-600 hover:underline" data-id="${esc(c.id)}" data-title="${esc(c.title)}">Xoá</button>
+    </div>
+    <div class="text-xs text-slate-500 mt-1">Cập nhật: ${fmtWhen(c.updatedAt)}${c.lastSlug ? ` · Tính năng: <code>${esc(c.lastSlug)}</code>` : ''}</div>
+  </li>`).join('') : '<li class="text-sm text-slate-500">Chưa có cuộc trò chuyện nào được lưu trong dự án này.</li>';
+}
+$('btnChats').onclick = async () => {
+  $('chatMsg').textContent = '';
+  $('chatsProject').textContent = st.projectName ? `dự án "${st.projectName}"` : 'dự án này';
+  $('chatsDlg').classList.remove('hidden');
+  await saveChatNow();
+  loadChats();
+};
+$('chatsClose').onclick = () => $('chatsDlg').classList.add('hidden');
+document.addEventListener('click', async e => {
+  const o = e.target.closest('.chat-open');
+  if (o) {
+    if (st.busy) return alert('Đội đang làm việc. Hãy đợi xong hoặc bấm Dừng rồi mới mở cuộc khác.');
+    try {
+      await saveChatNow();
+      const r = await fetch('/api/chats/get?id=' + encodeURIComponent(o.dataset.id), { cache: 'no-store' });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.error || 'Không mở được');
+      applyChat(d.chat);
+      $('chatsDlg').classList.add('hidden');
+    } catch (err) { msg('chatMsg', err.message); }
+    return;
+  }
+  const rn = e.target.closest('.chat-rename');
+  if (rn) {
+    const t = prompt('Tên mới cho cuộc trò chuyện:', rn.dataset.title);
+    if (!t || !t.trim()) return;
+    try { await api('/api/chats/rename', { id: rn.dataset.id, title: t.trim() }); loadChats(); } catch (err) { msg('chatMsg', err.message); }
+    return;
+  }
+  const dl = e.target.closest('.chat-del');
+  if (dl) {
+    if (!confirm(`Xoá cuộc trò chuyện "${dl.dataset.title}"? Không khôi phục được (code và tài liệu dự án không bị ảnh hưởng).`)) return;
+    try {
+      await api('/api/chats/delete', { id: dl.dataset.id });
+      if (dl.dataset.id === st.chatId) { if (st.busy) st.chatId = null; else applyChat(null); }
+      loadChats();
+    } catch (err) { msg('chatMsg', err.message); }
+  }
+});
 $('btnRefresh').onclick = loadTree;
 function startOptimize() {
   if (st.busy) return alert('Đang có việc chạy. Hãy đợi xong hoặc bấm Dừng.');
@@ -1155,6 +1432,7 @@ $('btnMenu').onclick = () => { $('sidebar').classList.toggle('hidden'); $('sideb
   try { st.steps = JSON.parse(localStorage.getItem('steps') || '{}'); } catch {}
   try { st.stageTitle = JSON.parse(localStorage.getItem('stageTitle') || '{}'); } catch {}
   st.round = Number(localStorage.getItem('round') || 0);
+  st.chatId = localStorage.getItem('chatId') || null;
   for (const k in st.steps) if (st.steps[k] === 'run') st.steps[k] = 'wait';
   renderPipeline();
   const saved = localStorage.getItem('chatHtml');
@@ -1162,7 +1440,19 @@ $('btnMenu').onclick = () => { $('sidebar').classList.toggle('hidden'); $('sideb
   try {
     const info = await (await fetch('/api/info')).json();
     st.workspace = info.workspace;
-    $('wsPath').textContent = '📂 ' + info.workspace;
+    st.projectName = info.project?.name || '';
+    // Mỗi dự án có lịch sử riêng: vừa đổi dự án → không dùng cuộc trò chuyện (và session Trợ lý) của dự án cũ,
+    // mở cuộc gần nhất của dự án này (nếu có)
+    const pid = info.project?.id || 'default', lastPid = localStorage.getItem('chatProject');
+    localStorage.setItem('chatProject', pid);
+    if (lastPid && lastPid !== pid) {
+      applyChat(null);
+      try {
+        const l = await (await fetch('/api/chats', { cache: 'no-store' })).json();
+        if (l.chats?.[0]) applyChat((await (await fetch('/api/chats/get?id=' + encodeURIComponent(l.chats[0].id), { cache: 'no-store' })).json()).chat);
+      } catch {}
+    } else if (!lastPid && $('messages').innerHTML.trim()) saveChatNow();  // lần đầu sau khi cập nhật: đưa cuộc đang có vào Lịch sử
+    $('wsPath').textContent = `📂 ${info.project?.name || 'Dự án'} · ${info.workspace} ▾`;
     setBusy(false);
     if (!info.hasToken) {
       $('status').textContent = '● Chưa có token';
@@ -1172,7 +1462,12 @@ $('btnMenu').onclick = () => { $('sidebar').classList.toggle('hidden'); $('sideb
     if (info.busy) addNotice('Đội agent vẫn đang chạy một việc trước đó. Bạn có thể bấm Dừng nếu muốn.', 'error');
     if (!info.busy) {
       const p = await (await fetch('/api/pipeline/latest', { cache: 'no-store' })).json().catch(() => ({}));
-      if (p.slug && ['running', 'error', 'stopped'].includes(p.status)) {
+      if (p.slug && p.status === 'review') {
+        st.lastSlug = p.slug;
+        hideEmpty();
+        const RF = { ba: ['spec.md', 'spec-diagram.md', 'review-ba.md', '@/.aidt/project.json'], design: ['system-design.md', 'db-design.md', 'db-diagram.md', 'api-contract.md', 'plan.md', 'review-design.md'] };
+        addNotice(`"<b>${esc(String(p.task || '').slice(0, 80))}</b>"<br>` + reviewBox(p.slug, p.reviewStage, p.dir, RF[p.reviewStage] || []));
+      } else if (p.slug && ['running', 'error', 'stopped'].includes(p.status)) {
         st.lastSlug = p.slug;
         document.querySelectorAll('.btn-resume').forEach(x => x.remove());
         hideEmpty();
