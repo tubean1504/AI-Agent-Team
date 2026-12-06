@@ -201,15 +201,21 @@ function checkpoint(label) {
 // Playwright MCP (Microsoft) cho Tester/Frontend: tự mở trình duyệt, xem và chụp giao diện.
 // Ghi/gộp vào <WORKSPACE>/.mcp.json (không xoá cấu hình MCP khác của người dùng). Tắt bằng PLAYWRIGHT_MCP=off.
 const PLAYWRIGHT_MCP = (process.env.PLAYWRIGHT_MCP || 'on').toLowerCase() !== 'off';
+// PLAYWRIGHT_HEADED=on: mở cửa sổ trình duyệt thật để xem agent thao tác (máy chủ không có màn hình thì để off)
+const PLAYWRIGHT_HEADED = ['on', '1', 'true', 'yes'].includes(String(process.env.PLAYWRIGHT_HEADED || 'off').toLowerCase());
 function ensureMcp() {
   if (!PLAYWRIGHT_MCP) return;
   const file = path.join(WORKSPACE, '.mcp.json');
   let cfg = {};
   try { cfg = JSON.parse(fs.readFileSync(file, 'utf8')); } catch {}
   cfg.mcpServers = cfg.mcpServers || {};
-  if (cfg.mcpServers.playwright) return;
-  const args = ['-y', '@playwright/mcp@latest', '--headless', '--isolated'];
-  cfg.mcpServers.playwright = IS_WIN ? { command: 'cmd', args: ['/c', 'npx', ...args] } : { command: 'npx', args };
+  const args = ['-y', '@playwright/mcp@latest', ...(PLAYWRIGHT_HEADED ? [] : ['--headless']), '--isolated'];
+  const want = IS_WIN ? { command: 'cmd', args: ['/c', 'npx', ...args] } : { command: 'npx', args };
+  const cur = cfg.mcpServers.playwright;
+  // Mục do công cụ tạo (có @playwright/mcp + --isolated) thì cập nhật theo PLAYWRIGHT_HEADED; người dùng tự cấu hình khác thì giữ nguyên
+  const ours = !cur || (Array.isArray(cur.args) && cur.args.some(a => String(a).startsWith('@playwright/mcp')) && cur.args.includes('--isolated'));
+  if (!ours || JSON.stringify(cur) === JSON.stringify(want)) return;
+  cfg.mcpServers.playwright = want;
   fs.writeFileSync(file, JSON.stringify(cfg, null, 2));
 }
 
@@ -1042,6 +1048,7 @@ server.listen(PORT, HOST, () => {
   console.log('  Claude Code:            ' + CLAUDE_BIN);
   console.log('  Quyền agent:            ' + (PERMISSION_LEVEL === 'safe' ? 'safe (chỉ lệnh trong danh sách)' : 'full (mọi lệnh trừ danh sách cấm)'));
   console.log('  Tool Doctor tự sửa:     ' + (AUTO_FIX ? 'bật' : 'tắt'));
+  console.log('  Trình duyệt của agent:  ' + (!PLAYWRIGHT_MCP ? 'tắt (PLAYWRIGHT_MCP=off)' : PLAYWRIGHT_HEADED ? 'HIỆN cửa sổ (PLAYWRIGHT_HEADED=on)' : 'chạy ẩn (headless)'));
   console.log('  Claude token:           ' + (tokens.current() ? `đang dùng "${tokens.current().label}"` : 'CHƯA CÓ - điền vào .env hoặc thêm trong app'));
   console.log('');
 });

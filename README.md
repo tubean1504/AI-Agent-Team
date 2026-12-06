@@ -217,6 +217,7 @@ Tester test → có bug ─► Leader: root cause + giao đúng người ─► 
   checklist UI chuẩn. Ảnh chụp lưu ở `docs\features\<tên>\screenshots\`.
 - Frontend viết unit test bằng Vitest + Testing Library + MSW (mock API theo contract).
 - Tắt Playwright MCP: `PLAYWRIGHT_MCP=off` trong `.env`.
+- Xem agent thao tác trên trình duyệt thật: `PLAYWRIGHT_HEADED=on` trong `.env` rồi chạy lại công cụ (mặc định `off` = chạy ẩn; máy chủ không màn hình để `off`).
 
 ## 🐳 Docker: chạy dự án đầy đủ (MySQL + Backend + Frontend)
 - Cuối mỗi quy trình, **DevOps** tự đóng gói dự án: `docker-compose.yml` (MySQL 8.4, Backend API, Frontend chạy bằng nginx
