@@ -51,6 +51,8 @@ function killTree(child, signal = 'SIGTERM') {
 }
 const LOGS = path.join(ROOT, 'logs');
 const BACKUPS = path.join(ROOT, 'backups');
+// Lịch sử làm việc của từng agent (trang /agent): tài liệu, lịch sử thay đổi từ checkpoint, các lần làm việc từ log
+const agentHistory = require('./history')({ workspace: WORKSPACE, logsDir: LOGS, pipeline });
 const RESTART_CODE = 42;
 const UNDER_LAUNCHER = process.env.AIDT_LAUNCHER === '1';
 const AUTO_FIX = (process.env.AUTO_FIX || 'on').toLowerCase() !== 'off';
@@ -490,9 +492,9 @@ function runTeam(res, body, user) {
 }
 
 // ---------- Tool Doctor ----------
-const TOOL_JS = ['server.js', 'launcher.js', 'auth.js', 'pipeline.js', 'tokens.js', 'bugs.js', 'guard.js', 'router.js', 'template-sync.js', 'analyze-usage.js'];
+const TOOL_JS = ['server.js', 'launcher.js', 'auth.js', 'pipeline.js', 'tokens.js', 'bugs.js', 'guard.js', 'router.js', 'template-sync.js', 'analyze-usage.js', 'history.js', 'lessons.js'];
 const usage = require('./analyze-usage');
-const BACKUP_ITEMS = [...TOOL_JS, 'start.js', 'autostart.js', 'start.cmd', 'start.sh', 'CLAUDE.md', 'public', 'template', '.claude/agents', '.claude/skills'].filter((x, i, a) => a.indexOf(x) === i);
+const BACKUP_ITEMS = [...TOOL_JS, 'lessons-guide.md', 'start.js', 'autostart.js', 'start.cmd', 'start.sh', 'CLAUDE.md', 'public', 'template', '.claude/agents', '.claude/skills'].filter((x, i, a) => a.indexOf(x) === i);
 const WATCH_SKIP = new Set(['node_modules', 'logs', 'backups', 'workspace', '.env', '.git', 'vendor', 'data']);
 
 function makeBackup() {
@@ -725,6 +727,19 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === 'GET' && (url.pathname === '/' || url.pathname === '/index.html')) {
       return serveFile(res, path.join(ROOT, 'public', 'index.html'), 'text/html');
+    }
+    // ----- Lịch sử làm việc của agent (mở ở tab mới khi bấm vào agent) -----
+    if (req.method === 'GET' && (url.pathname === '/agent' || url.pathname === '/agent.html')) {
+      return serveFile(res, path.join(ROOT, 'public', 'agent.html'), 'text/html');
+    }
+    if (req.method === 'GET' && url.pathname === '/api/agent-history') {
+      try { return json(res, 200, agentHistory.agentHistory(String(url.searchParams.get('agent') || ''), String(url.searchParams.get('slug') || ''))); }
+      catch (e) { return json(res, 400, { error: e.message }); }
+    }
+    if (req.method === 'GET' && url.pathname === '/api/agent-history/diff') {
+      const q = k => String(url.searchParams.get(k) || '');
+      try { return json(res, 200, agentHistory.diff(q('agent'), q('commit'), q('file'), q('slug'))); }
+      catch (e) { return json(res, 400, { error: e.message }); }
     }
     // ----- Claude token (chỉ Super Admin) -----
     if (url.pathname.startsWith('/api/tokens')) {

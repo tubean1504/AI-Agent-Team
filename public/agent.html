@@ -1,0 +1,456 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Lịch sử làm việc · AI Dev Team</title>
+<link rel="stylesheet" href="/vendor/tailwind.css?v=1795782084" />
+<script src="/vendor/marked.min.js?v=1795782084"></script>
+<script src="/vendor/mermaid.min.js?v=1795782084" defer></script>
+<script src="/vendor/purify.min.js?v=1795782084"></script>
+<style>
+  /* CSS riêng của trang (tailwind.css đã build sẵn chỉ có các class trang chính dùng) */
+  :root { --line: #e2e8f0; --muted: #64748b; --ink: #1e293b; --bg: #f8fafc; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-size: 15px; color: var(--ink); background: var(--bg); font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  a { color: #4f46e5; }
+  .wrap { max-width: 1100px; margin: 0 auto; padding: 0 16px; }
+  header.top { background: #fff; border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 10; }
+  .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .grow { flex: 1; }
+  .logo { width: 32px; height: 32px; border-radius: 8px; background: #4f46e5; color: #fff; display: grid; place-items: center; font-weight: 700; }
+  .pill { display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px; border-radius: 999px; border: 1px solid var(--line); background: #fff; color: var(--ink); text-decoration: none; font-size: 14px; cursor: pointer; }
+  .pill.on { border-color: transparent; font-weight: 600; }
+  .badge { display: inline-block; font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 6px; }
+  .c-ba { background: #fef3c7; color: #92400e; } .c-leader { background: #e0e7ff; color: #3730a3; }
+  .c-backend { background: #d1fae5; color: #065f46; } .c-frontend { background: #e0f2fe; color: #075985; }
+  .c-tester { background: #ffe4e6; color: #9f1239; } .c-devops { background: #ccfbf1; color: #115e59; }
+  .c-assistant, .c-other { background: #f1f5f9; color: #334155; }
+  .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin-top: 10px; }
+  .tab { padding: 10px 14px; border: 0; background: none; cursor: pointer; font-size: 15px; color: var(--muted); border-bottom: 2px solid transparent; margin-bottom: -1px; }
+  .tab.on { color: #4f46e5; border-bottom-color: #4f46e5; font-weight: 600; }
+  .count { font-size: 12px; background: #f1f5f9; color: var(--muted); border-radius: 999px; padding: 1px 7px; margin-left: 4px; }
+  .card { background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px; margin: 14px 0; }
+  .card h3 { margin: 0 0 8px; font-size: 16px; }
+  .muted { color: var(--muted); font-size: 13px; }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+  .stat { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+  .stat b { display: block; font-size: 22px; }
+  table.t { width: 100%; border-collapse: collapse; font-size: 14px; }
+  table.t th, table.t td { border-bottom: 1px solid var(--line); padding: 7px 8px; text-align: left; vertical-align: top; }
+  table.t th { background: #f8fafc; font-weight: 600; position: sticky; top: 0; }
+  table.t tr:hover td { background: #fafafa; }
+  .scroll-x { overflow-x: auto; }
+  .btn { padding: 6px 12px; border-radius: 8px; border: 1px solid var(--line); background: #fff; cursor: pointer; font-size: 14px; }
+  .btn:hover { background: #f1f5f9; }
+  .btn.sm { padding: 3px 9px; font-size: 13px; }
+  select, input[type=search] { height: 36px; border: 1px solid #cbd5e1; border-radius: 8px; padding: 0 10px; font-size: 14px; background: #fff; }
+  .commit { border-left: 3px solid var(--line); padding: 4px 0 4px 14px; margin: 0 0 18px; }
+  .file { display: flex; gap: 8px; align-items: center; padding: 3px 6px; border-radius: 6px; cursor: pointer; font-family: ui-monospace, Consolas, monospace; font-size: 13px; }
+  .file:hover { background: #f1f5f9; }
+  .plus { color: #047857; } .minus { color: #be123c; }
+  pre.diff { background: #0f172a; color: #e2e8f0; border-radius: 10px; padding: 12px; overflow: auto; font-size: 12.5px; line-height: 1.45; max-height: 520px; margin: 6px 0 10px; }
+  pre.diff .a { color: #6ee7b7; } pre.diff .d { color: #fda4af; } pre.diff .h { color: #93c5fd; } pre.diff .f { color: #fcd34d; }
+  .chip { display: inline-block; font-size: 12px; padding: 2px 8px; border-radius: 999px; margin: 2px 4px 2px 0; }
+  .chip.add { background: #d1fae5; color: #065f46; } .chip.chg { background: #fef3c7; color: #92400e; } .chip.del { background: #ffe4e6; color: #9f1239; }
+  .note { background: #eff6ff; border: 1px solid #bfdbfe; color: #1e3a8a; border-radius: 12px; padding: 12px 14px; font-size: 14px; }
+  .err { background: #fff1f2; border: 1px solid #fecdd3; color: #9f1239; border-radius: 12px; padding: 12px 14px; }
+  details > summary { cursor: pointer; font-weight: 600; }
+  .prose pre { background: #0f172a; color: #e2e8f0; }
+  .doc-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="wrap" style="padding-top:10px">
+    <div class="row">
+      <a href="/" class="row" style="text-decoration:none;color:inherit" title="Về màn hình chat">
+        <div class="logo">AI</div>
+        <div><div style="font-weight:600">Lịch sử làm việc</div><div class="muted" id="wsLine">AI Dev Team</div></div>
+      </a>
+      <div class="grow"></div>
+      <div class="row" id="agentPills" role="navigation" aria-label="Chọn agent"></div>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <h1 id="title" style="font-size:20px;margin:0"></h1>
+      <span id="desc" class="muted"></span>
+      <div class="grow"></div>
+      <label for="feature" class="muted" id="featureLabel">Tính năng:</label>
+      <select id="feature" style="max-width:420px"></select>
+      <button class="btn" id="reload" title="Tải lại dữ liệu">↻ Làm mới</button>
+    </div>
+    <div class="tabs" role="tablist">
+      <button class="tab" data-tab="overview" role="tab">Tổng quan</button>
+      <button class="tab" data-tab="history" role="tab">Lịch sử thay đổi <span class="count" id="cHistory">0</span></button>
+      <button class="tab" data-tab="work" role="tab">Các lần làm việc <span class="count" id="cWork">0</span></button>
+      <button class="tab hidden" data-tab="lessons" role="tab" id="tabLessons">Bài học <span class="count" id="cLessons">0</span></button>
+    </div>
+  </div>
+</header>
+
+<main class="wrap" style="padding-bottom:40px">
+  <div id="body"><p class="muted" style="margin-top:20px">Đang tải…</p></div>
+</main>
+
+<script>
+const AGENTS = {
+  ba:       { label: 'BA',       desc: 'Spec tổng quan dự án và các lần thay đổi spec' },
+  leader:   { label: 'Leader',   desc: 'Thiết kế hệ thống, database, API và các lần thay đổi thiết kế' },
+  backend:  { label: 'Backend',  desc: 'Lịch sử thay đổi code backend/' },
+  frontend: { label: 'Frontend', desc: 'Lịch sử thay đổi code frontend/' },
+  tester:   { label: 'Tester',   desc: 'Danh sách test case và các lần thêm / sửa test case' },
+};
+const OTHER = { devops: 'DevOps', assistant: 'Trợ lý', doctor: 'Tool Doctor' };
+const STEP = {
+  ba: 'Phân tích yêu cầu', design: 'Thiết kế', build: 'Xây dựng', integrate: 'Ghép API thật', test: 'Kiểm thử',
+  triage: 'Phân tích root cause bug', fix: 'Sửa bug', retest: 'Kiểm thử lại', deploy: 'Đóng gói Docker', summary: 'Tổng kết',
+  chat: 'Hỏi nhanh / sửa nhỏ', docker: 'Dựng Docker',
+};
+const DOC_TITLE = {
+  'spec.md': 'Spec', 'spec-diagram.md': 'Sơ đồ spec', 'system-design.md': 'Thiết kế hệ thống', 'db-design.md': 'Thiết kế database',
+  'db-diagram.md': 'Sơ đồ database (ERD)', 'api-contract.md': 'API contract', 'plan.md': 'Kế hoạch chia việc',
+  'handoff-backend.md': 'Bàn giao backend', 'handoff-frontend.md': 'Bàn giao frontend', 'testcases.md': 'Test case', 'test-report.md': 'Báo cáo test',
+};
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const md = t => (window.marked && window.DOMPurify) ? DOMPurify.sanitize(marked.parse(String(t || ''))) : `<pre>${esc(t)}</pre>`;
+const fmtDate = d => d ? new Date(d).toLocaleString('vi-VN', { dateStyle: 'short', timeStyle: 'short' }) : '–';
+const fmtMin = ms => !ms ? '–' : ms < 60000 ? `${Math.round(ms / 1000)} giây` : `${Math.round(ms / 60000)} phút`;
+const who = a => AGENTS[a]?.label || OTHER[a] || a;
+
+const params = new URLSearchParams(location.search);
+const S = {
+  agent: AGENTS[params.get('a')] ? params.get('a') : 'ba',
+  slug: params.get('slug') || '',
+  tab: ['overview', 'history', 'work', 'lessons'].includes(params.get('tab')) ? params.get('tab') : 'overview',
+  data: null, docTab: null, tcFilter: '',
+};
+
+function syncUrl() {
+  const p = new URLSearchParams({ a: S.agent });
+  if (S.slug) p.set('slug', S.slug);
+  if (S.tab !== 'overview') p.set('tab', S.tab);
+  history.replaceState(null, '', '/agent?' + p.toString());
+  document.title = `${who(S.agent)} · Lịch sử làm việc`;
+}
+
+// ---------- sơ đồ mermaid (giống trang chính) ----------
+let mermaidReady = false;
+function renderMermaid(root) {
+  const blocks = root.querySelectorAll('pre > code.language-mermaid');
+  if (!blocks.length) return;
+  if (!window.mermaid) { setTimeout(() => renderMermaid(root), 300); return; }
+  if (!mermaidReady) { window.mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', theme: 'default' }); mermaidReady = true; }
+  const nodes = [];
+  blocks.forEach(code => {
+    const div = document.createElement('div');
+    div.className = 'mermaid not-prose';
+    div.style.cssText = 'margin:12px 0;overflow-x:auto;background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:12px;text-align:center';
+    div.textContent = code.textContent;
+    code.parentElement.replaceWith(div);
+    nodes.push(div);
+  });
+  window.mermaid.run({ nodes, suppressErrors: true }).catch(() => {});
+}
+
+// ---------- tải dữ liệu ----------
+async function load() {
+  $('body').innerHTML = '<p class="muted" style="margin-top:20px">Đang tải…</p>';
+  try {
+    const r = await fetch(`/api/agent-history?agent=${encodeURIComponent(S.agent)}&slug=${encodeURIComponent(S.slug)}`);
+    if (r.status === 401) { location.href = '/login'; return; }
+    const data = await r.json();
+    if (data.error) throw new Error(data.error);
+    S.data = data;
+    S.slug = data.slug || '';
+    S.docTab = null;
+    renderHeader();
+    render();
+  } catch (e) {
+    $('body').innerHTML = `<div class="err" style="margin-top:20px">Không tải được lịch sử: ${esc(e.message)}</div>`;
+  }
+}
+
+function renderHeader() {
+  const d = S.data;
+  $('agentPills').innerHTML = Object.entries(AGENTS).map(([k, a]) =>
+    `<a class="pill ${k === S.agent ? 'on c-' + k : ''}" href="/agent?a=${k}${S.slug ? '&slug=' + encodeURIComponent(S.slug) : ''}" data-agent="${k}">${a.label}</a>`).join('');
+  $('title').innerHTML = `<span class="badge c-${S.agent}" style="font-size:15px">${who(S.agent)}</span>`;
+  $('desc').textContent = AGENTS[S.agent].desc;
+  const feats = d.features || [];
+  $('feature').innerHTML = feats.length ? feats.map(f => `<option value="${esc(f.slug)}" ${f.slug === d.slug ? 'selected' : ''}>${esc(f.slug)}${f.task ? ' · ' + esc(f.task.slice(0, 50)) : ''}</option>`).join('')
+    : '<option value="">(chưa có tính năng nào)</option>';
+  $('cHistory').textContent = d.history?.commits?.length || 0;
+  $('cWork').textContent = d.work?.length || 0;
+  $('tabLessons').classList.toggle('hidden', !d.lessons);
+  $('cLessons').textContent = d.lessons?.items?.length || 0;
+  if (S.tab === 'lessons' && !d.lessons) S.tab = 'overview';
+  document.querySelectorAll('.tab').forEach(b => b.classList.toggle('on', b.dataset.tab === S.tab));
+  syncUrl();
+}
+
+function render() {
+  document.querySelectorAll('.tab').forEach(b => b.classList.toggle('on', b.dataset.tab === S.tab));
+  syncUrl();
+  const html = S.tab === 'history' ? renderHistory() : S.tab === 'work' ? renderWork() : S.tab === 'lessons' ? renderLessons() : renderOverview();
+  $('body').innerHTML = html;
+  renderMermaid($('body'));
+}
+
+// ---------- tổng quan ----------
+const docOf = name => S.data.docs.find(x => x.name === name);
+function docCard(doc, opts = {}) {
+  if (!doc) return '';
+  const body = `<div class="prose max-w-none">${md(doc.content)}</div>`;
+  const meta = `<span class="muted">${esc(doc.path)} · cập nhật ${fmtDate(doc.mtime)}</span>`;
+  if (opts.collapsed) return `<div class="card"><details><summary>${esc(DOC_TITLE[doc.name] || doc.name)}</summary><div class="muted" style="margin:6px 0 10px">${meta}</div>${body}</details></div>`;
+  return `<div class="card"><div class="row" style="margin-bottom:8px"><h3 style="margin:0">${esc(DOC_TITLE[doc.name] || doc.name)}</h3><div class="grow"></div>${meta}</div>${body}</div>`;
+}
+
+function versionsCard(title) {
+  const v = S.data.versions || [];
+  if (!v.length) return '';
+  return `<div class="card"><h3>${esc(title)}</h3>
+    <p class="muted" style="margin:0 0 8px">Mỗi tính năng có một bản riêng. Bấm để xem bản đó.</p>
+    <div class="scroll-x"><table class="t"><thead><tr><th>Cập nhật</th><th>Tính năng</th><th>Yêu cầu</th><th>Trạng thái</th><th>Kích thước</th></tr></thead><tbody>
+    ${v.map(x => `<tr><td>${fmtDate(x.mtime)}</td>
+      <td><a href="#" data-slug="${esc(x.slug)}">${esc(x.slug)}</a>${x.slug === S.data.slug ? ' <span class="muted">(đang xem)</span>' : ''}</td>
+      <td>${esc((x.task || '').slice(0, 80))}</td><td>${esc(statusText(x.status))}</td><td>${(x.size / 1024).toFixed(1)} KB</td></tr>`).join('')}
+    </tbody></table></div></div>`;
+}
+const statusText = s => ({ done: '✔ Xong', running: '⏳ Đang chạy', error: '✖ Có lỗi', stopped: '⏹ Đã dừng', new: 'Mới', legacy: 'Bản cũ' }[s] || s || '–');
+
+function emptyDocs(names) {
+  return `<div class="note" style="margin-top:14px">Tính năng <b>${esc(S.data.slug || '(chưa chọn)')}</b> chưa có ${names.map(n => `<code>${esc(n)}</code>`).join(', ')}. Chọn tính năng khác ở ô "Tính năng".</div>`;
+}
+
+function renderOverview() {
+  const d = S.data;
+  if (S.agent === 'ba') {
+    const spec = docOf('spec.md');
+    return (spec ? docCard(spec) : emptyDocs(['spec.md'])) + docCard(docOf('spec-diagram.md'), { collapsed: true }) + versionsCard('Các bản spec theo tính năng');
+  }
+  if (S.agent === 'leader') {
+    if (!d.docs.length) return emptyDocs(['system-design.md', 'db-design.md', 'api-contract.md']) + versionsCard('Các bản thiết kế theo tính năng');
+    const cur = d.docs.find(x => x.name === S.docTab) || d.docs[0];
+    return `<div class="card"><div class="doc-tabs">${d.docs.map(x =>
+      `<button class="pill ${x.name === cur.name ? 'on c-leader' : ''}" data-doc="${esc(x.name)}">${esc(DOC_TITLE[x.name] || x.name)}</button>`).join('')}</div>
+      <div class="muted" style="margin-bottom:10px">${esc(cur.path)} · cập nhật ${fmtDate(cur.mtime)}</div>
+      <div class="prose max-w-none">${md(cur.content)}</div></div>` + versionsCard('Các bản thiết kế theo tính năng');
+  }
+  if (S.agent === 'backend' || S.agent === 'frontend') {
+    const c = d.code;
+    const commits = d.history?.commits || [];
+    const real = commits.filter(x => !x.by?.baseline);
+    const stats = c ? `<div class="stats" style="margin-top:14px">
+        <div class="stat"><span class="muted">File code</span><b>${c.files}${c.truncated ? '+' : ''}</b></div>
+        <div class="stat"><span class="muted">Dòng code</span><b>${c.lines.toLocaleString('vi-VN')}</b></div>
+        <div class="stat"><span class="muted">Lần thay đổi (checkpoint)</span><b>${real.length}</b></div>
+        <div class="stat"><span class="muted">Dòng thêm / xoá</span><b><span class="plus">+${real.reduce((s, x) => s + x.add, 0)}</span> <span class="minus">−${real.reduce((s, x) => s + x.del, 0)}</span></b></div>
+      </div>
+      <div class="card"><h3>Code theo loại file</h3><div class="scroll-x"><table class="t"><thead><tr><th>Loại</th><th>Số file</th><th>Số dòng</th></tr></thead><tbody>
+        ${c.byExt.map(x => `<tr><td><code>${esc(x.ext)}</code></td><td>${x.files}</td><td>${x.lines.toLocaleString('vi-VN')}</td></tr>`).join('')}
+      </tbody></table></div>
+      <p class="muted" style="margin:10px 0 0">Thư mục: ${c.dirs.map(x => `<code>${esc(x.name)}</code> (${x.files})`).join(' · ')}. Không tính node_modules, vendor, dist, build.</p></div>`
+      : `<div class="note" style="margin-top:14px">Chưa có thư mục <code>${S.agent}/</code> trong dự án.</div>`;
+    const hand = docOf(`handoff-${S.agent}.md`);
+    const L = d.lessons || { items: [], repeat: 2 };
+    const rep = L.items.filter(l => l.occurrences >= (L.repeat || 2));
+    const lessonsBox = `<div class="card"><h3>Bài học sau khi sửa bug</h3>${L.items.length
+      ? `<p style="margin:0 0 6px">${L.items.length} bài học · <b class="minus">${rep.length} lỗi hay lặp lại</b></p>` +
+        rep.slice(0, 3).map(l => `<div class="row" style="padding:3px 0"><span class="badge c-${S.agent}">${esc(l.id)}</span><span>${esc(l.title)}</span><span class="chip del">🔁 ${l.occurrences} lần</span></div>`).join('') +
+        `<p style="margin:8px 0 0"><a href="#" data-goto="lessons">Xem tất cả bài học →</a></p>`
+      : '<p class="muted" style="margin:0">Chưa có bài học nào. Từ vòng sửa lỗi tới, mỗi lần sửa bug sẽ ghi lại bài học.</p>'}</div>`;
+    return stats + lessonsBox + (hand ? docCard(hand, { collapsed: true }) : '') +
+      `<div class="card"><h3>Thay đổi gần đây</h3>${real.length ? real.slice(0, 5).map(x =>
+        `<div class="row" style="padding:4px 0"><span class="muted" style="min-width:120px">${fmtDate(x.date)}</span>${byBadge(x.by)}<span>${esc(stepText(x.by))}</span><span class="plus">+${x.add}</span><span class="minus">−${x.del}</span><span class="muted">${x.fileCount} file</span></div>`).join('') +
+        `<p style="margin:8px 0 0"><a href="#" data-goto="history">Xem toàn bộ lịch sử thay đổi code →</a></p>` : '<p class="muted">Chưa có thay đổi nào được ghi lại.</p>'}</div>`;
+  }
+  if (S.agent === 'tester') {
+    const tc = d.testcases || { tables: [], count: 0 };
+    const tcDoc = docOf('testcases.md');
+    if (!tcDoc) return emptyDocs(['testcases.md']) + versionsCard('Các bộ test case theo tính năng');
+    const f = S.tcFilter.trim().toLowerCase();
+    const prioIdx = t => t.headers.findIndex(h => /ưu tiên|priority|mức/i.test(h));
+    const prio = {};
+    for (const t of tc.tables) { const i = prioIdx(t); if (i >= 0) for (const r of t.rows) { const p = r[i] || '–'; prio[p] = (prio[p] || 0) + 1; } }
+    const tables = tc.tables.map(t => {
+      const rows = f ? t.rows.filter(r => r.join(' ').toLowerCase().includes(f)) : t.rows;
+      if (!rows.length) return '';
+      return `<div class="scroll-x" style="max-height:640px;overflow:auto;margin-top:10px"><table class="t"><thead><tr>${t.headers.map((h, i) => `<th${i === 0 ? ' style="white-space:nowrap"' : ''}>${esc(h)}</th>`).join('')}</tr></thead>
+        <tbody>${rows.map(r => `<tr>${t.headers.map((_, i) => i === 0 ? `<td style="white-space:nowrap"><b>${esc(r[i])}</b></td>` : `<td>${md(r[i] || '').replace(/^<p>|<\/p>\n?$/g, '')}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+    }).join('');
+    return `<div class="stats" style="margin-top:14px">
+        <div class="stat"><span class="muted">Tổng số test case</span><b>${tc.count}</b></div>
+        ${Object.entries(prio).map(([p, n]) => `<div class="stat"><span class="muted">Ưu tiên ${esc(p)}</span><b>${n}</b></div>`).join('')}
+      </div>
+      <div class="card"><div class="row"><h3 style="margin:0">Danh sách test case</h3><div class="grow"></div>
+        <span class="muted">${esc(tcDoc.path)} · cập nhật ${fmtDate(tcDoc.mtime)}</span></div>
+        <div class="row" style="margin-top:10px"><label for="tcFilter" class="muted">Lọc:</label>
+          <input type="search" id="tcFilter" placeholder="Mã TC, chức năng, AC…" value="${esc(S.tcFilter)}" style="min-width:260px" /></div>
+        ${tc.count ? tables || '<p class="muted">Không có test case khớp bộ lọc.</p>'
+          : `<p class="muted">Không nhận ra bảng test case (cần cột đầu là mã kiểu TC-01). Nội dung gốc:</p><div class="prose max-w-none">${md(tcDoc.content)}</div>`}
+      </div>` + docCard(docOf('test-report.md'), { collapsed: true }) + versionsCard('Các bộ test case theo tính năng');
+  }
+  return '';
+}
+
+// ---------- lịch sử thay đổi ----------
+function byBadge(by) {
+  if (!by) return '';
+  if (by.baseline) return '<span class="badge c-other">Ảnh chụp đầu tiên</span>';
+  if (!by.agent) return '<span class="badge c-other">Ngoài quy trình</span>';
+  const cls = (AGENTS[by.agent] || by.agent === 'devops' || by.agent === 'assistant') ? by.agent : 'other';
+  return `<span class="badge c-${cls}">${esc(who(by.agent))}</span>`;
+}
+function stepText(by) {
+  if (!by) return '';
+  if (by.baseline) return 'Trạng thái lúc bắt đầu lưu checkpoint';
+  if (!by.agent) return 'Sửa tay hoặc thay đổi giữa hai bước';
+  return `${STEP[by.key] || by.key || ''}${by.round ? ` · vòng ${by.round}` : ''}${by.slug ? ` · ${by.slug}` : ''}`;
+}
+
+function renderHistory() {
+  const h = S.data.history || {};
+  const scope = S.data.historyScope ? `tài liệu của tính năng <b>${esc(S.data.historyScope)}</b>` : `thư mục <code>${S.agent}/</code> (dùng chung mọi tính năng)`;
+  const intro = `<p class="muted" style="margin:14px 0">Lịch sử ${scope}, lấy từ checkpoint công cụ tự lưu trước và sau mỗi bước. Mới nhất ở trên. Bấm vào file để xem thay đổi.</p>`;
+  if (!h.available) return intro + `<div class="note">${esc(h.reason || 'Chưa có lịch sử.')}</div>`;
+  if (!h.commits.length) return intro + `<div class="note">Chưa có thay đổi nào được ghi lại cho phần này. Kho checkpoint hiện có ${h.totalCheckpoints || 0} mốc; lịch sử sẽ đầy dần từ các lần chạy tới.</div>`;
+  return intro + h.commits.map((c, i) => {
+    const tcs = (c.testcases || []).filter(t => t.added.length || t.removed.length || t.changed.length);
+    const tcHtml = tcs.map(t => `<div style="margin:6px 0">
+        ${t.added.map(x => `<span class="chip add">+ ${esc(x)}</span>`).join('')}
+        ${t.changed.map(x => `<span class="chip chg">✎ ${esc(x)}</span>`).join('')}
+        ${t.removed.map(x => `<span class="chip del">− ${esc(x)}</span>`).join('')}
+        <span class="muted">→ còn ${t.total} test case</span></div>`).join('');
+    const files = c.files.map((f, j) => `<div>
+        <div class="file" data-commit="${c.hash}" data-file="${esc(f.path)}" data-box="d${i}-${j}" title="Xem thay đổi">
+          <span>📄</span><span class="grow">${esc(f.path)}</span>
+          <span class="plus">${f.add == null ? 'nhị phân' : '+' + f.add}</span><span class="minus">${f.del == null ? '' : '−' + f.del}</span></div>
+        <div id="d${i}-${j}"></div></div>`).join('');
+    const filesBlock = c.by?.baseline
+      ? `<details style="margin-top:6px"><summary class="muted" style="font-weight:400">${c.fileCount} file đã có từ trước (bấm để xem)</summary>${files}</details>`
+      : files + (c.fileCount > c.files.length ? `<p class="muted">… và ${c.fileCount - c.files.length} file khác</p>` : '');
+    return `<div class="commit">
+      <div class="row">${byBadge(c.by)}<b>${esc(stepText(c.by))}</b><div class="grow"></div>
+        <span class="plus">+${c.add}</span><span class="minus">−${c.del}</span>
+        <span class="muted">${fmtDate(c.date)} · <code>${c.short}</code></span></div>
+      ${tcHtml}
+      <div style="margin-top:6px">${filesBlock}</div>
+      ${c.by?.baseline ? '' : `<button class="btn sm" data-commit="${c.hash}" data-box="all${i}" style="margin-top:4px">Xem toàn bộ thay đổi</button><div id="all${i}"></div>`}
+    </div>`;
+  }).join('');
+}
+
+function colorDiff(text) {
+  return text.split('\n').map(l => {
+    const e = esc(l);
+    if (/^(diff --git|index |--- |\+\+\+ )/.test(l)) return `<span class="f">${e}</span>`;
+    if (l.startsWith('@@')) return `<span class="h">${e}</span>`;
+    if (l.startsWith('+')) return `<span class="a">${e}</span>`;
+    if (l.startsWith('-')) return `<span class="d">${e}</span>`;
+    return e;
+  }).join('\n');
+}
+
+async function toggleDiff(el) {
+  const box = $(el.dataset.box);
+  if (!box) return;
+  if (box.innerHTML) { box.innerHTML = ''; return; }
+  box.innerHTML = '<p class="muted">Đang tải thay đổi…</p>';
+  const q = new URLSearchParams({ agent: S.agent, commit: el.dataset.commit, slug: S.data.historyScope || '' });
+  if (el.dataset.file) q.set('file', el.dataset.file);
+  try {
+    const r = await (await fetch('/api/agent-history/diff?' + q)).json();
+    if (r.error) throw new Error(r.error);
+    box.innerHTML = r.text.trim() ? `<pre class="diff">${colorDiff(r.text)}</pre>` : '<p class="muted">Không có nội dung thay đổi để hiển thị.</p>';
+  } catch (e) { box.innerHTML = `<div class="err">${esc(e.message)}</div>`; }
+}
+
+// ---------- bài học (Backend / Frontend) ----------
+function lessonCard(l, rep) {
+  const repeat = l.occurrences >= rep;
+  const row = (k, v) => v ? `<div style="margin:4px 0"><span class="muted" style="display:inline-block;min-width:130px">${k}</span>${esc(v)}</div>` : '';
+  return `<div class="card" style="${repeat ? 'border-color:#fecdd3' : ''}">
+    <div class="row"><span class="badge c-${S.agent}">${esc(l.id)}</span><h3 style="margin:0">${esc(l.title || '')}</h3><div class="grow"></div>
+      ${repeat ? `<span class="chip del">🔁 Lặp ${l.occurrences} lần</span>` : `<span class="chip add">Gặp ${l.occurrences} lần</span>`}
+      ${l.updatedAt ? `<span class="muted">cập nhật ${esc(l.updatedAt)}</span>` : ''}</div>
+    <div style="margin-top:8px">
+      ${row('Dấu hiệu', l.pattern)}${row('Nguyên nhân gốc', l.rootCause)}${row('Cách sửa đúng', l.fix)}${row('Phòng tránh', l.prevention)}
+      ${l.keywords?.length ? `<div style="margin:4px 0"><span class="muted" style="display:inline-block;min-width:130px">Từ khoá</span>${l.keywords.map(k => `<span class="chip chg">${esc(k)}</span>`).join('')}</div>` : ''}
+      ${l.files?.length ? `<div style="margin:4px 0"><span class="muted" style="display:inline-block;min-width:130px">Code hay gặp</span>${l.files.map(f => `<code>${esc(f)}</code>`).join(', ')}</div>` : ''}
+      <div style="margin:4px 0"><span class="muted" style="display:inline-block;min-width:130px">Bug</span>${(l.bugs || []).map(b => {
+        const [slug] = String(b).split('/');
+        return `<a href="#" data-slug="${esc(slug)}" title="Xem tính năng ${esc(slug)}">${esc(b)}</a>`;
+      }).join(' · ')}</div>
+    </div></div>`;
+}
+
+function renderLessons() {
+  const L = S.data.lessons || { items: [], repeat: 2, problems: [] };
+  const rep = L.repeat || 2;
+  const items = L.items || [];
+  const repeated = items.filter(l => l.occurrences >= rep);
+  const intro = `<p class="muted" style="margin:14px 0">Sau mỗi lần sửa bug, ${esc(who(S.agent))} phải đối chiếu với bài học đã có, rà code tìm chỗ bị lỗi tương tự, rồi tạo hoặc cập nhật bài học.
+    Bài học nằm ở <code>docs/lessons/${S.agent === 'backend' ? 'BE' : 'FE'}-xxx.json</code> (dùng chung mọi tính năng). Bài lặp từ ${rep} lần được nhắc lại khi xây tính năng mới.</p>`;
+  const probs = (L.problems || []).length ? `<div class="err">File bài học sai định dạng (công cụ sẽ trả lại dev sửa ở lần sửa bug tới):<br>${L.problems.map(esc).join('<br>')}</div>` : '';
+  if (!items.length) return intro + probs + `<div class="note">Chưa có bài học nào. Bài học sẽ được ghi từ vòng sửa lỗi tới.</div>`;
+  return intro + probs + `<div class="stats">
+      <div class="stat"><span class="muted">Tổng bài học</span><b>${items.length}</b></div>
+      <div class="stat"><span class="muted">Lỗi hay lặp lại (≥ ${rep} lần)</span><b class="minus">${repeated.length}</b></div>
+      <div class="stat"><span class="muted">Tổng số lần gặp</span><b>${items.reduce((s, l) => s + l.occurrences, 0)}</b></div>
+    </div>` + items.map(l => lessonCard(l, rep)).join('');
+}
+
+// ---------- các lần làm việc ----------
+function renderWork() {
+  const w = S.data.work || [];
+  if (!w.length) return `<div class="note" style="margin-top:14px">Chưa có lần làm việc nào của ${esc(who(S.agent))} trong log (công cụ giữ log của 60 lượt chạy gần nhất).</div>`;
+  const total = w.reduce((s, x) => s + x.durationMs, 0), cost = w.reduce((s, x) => s + x.cost, 0);
+  const st = s => s === 'done' ? '<span class="plus">✔ Xong</span>' : s === 'error' ? '<span class="minus">✖ Chưa đạt</span>' : '<span class="muted">⏸ Dừng giữa chừng</span>';
+  return `<div class="stats" style="margin-top:14px">
+      <div class="stat"><span class="muted">Số lần làm việc</span><b>${w.length}</b></div>
+      <div class="stat"><span class="muted">Tổng thời gian</span><b>${fmtMin(total)}</b></div>
+      <div class="stat"><span class="muted">Tổng chi phí ước tính</span><b>$${cost.toFixed(2)}</b></div>
+      <div class="stat"><span class="muted">Bị trả lại sửa</span><b>${w.reduce((s, x) => s + x.retries, 0)}</b></div>
+    </div>
+    <div class="card"><div class="scroll-x"><table class="t"><thead><tr>
+      <th>Lượt chạy</th><th>Tính năng</th><th>Bước</th><th>Kết quả</th><th>Thời gian</th><th>Chi phí</th><th>Lượt</th><th>Trả lại</th><th>Người chạy</th></tr></thead><tbody>
+      ${w.map(x => `<tr><td>${fmtDate(x.at)}</td><td>${esc(x.slug || '–')}</td>
+        <td>${esc(x.title || STEP[x.key] || x.key)}${x.round ? ` <span class="muted">(vòng ${x.round})</span>` : ''}${x.missing?.length ? `<div class="muted">${esc(x.missing.join(' · '))}</div>` : ''}</td>
+        <td>${st(x.status)}</td><td>${fmtMin(x.durationMs)}</td><td>${x.cost ? '$' + x.cost.toFixed(2) : '–'}</td><td>${x.turns || '–'}</td><td>${x.retries || ''}</td><td>${esc(x.user || '')}</td></tr>`).join('')}
+    </tbody></table></div>
+    <p class="muted" style="margin:10px 0 0">"Lượt chạy" là lúc bắt đầu lượt chạy của cả đội. Chi phí là ước tính do Claude Code báo.</p></div>`;
+}
+
+// ---------- sự kiện ----------
+document.addEventListener('click', e => {
+  const tab = e.target.closest('.tab');
+  if (tab) { S.tab = tab.dataset.tab; render(); return; }
+  const goto = e.target.closest('[data-goto]');
+  if (goto) { e.preventDefault(); S.tab = goto.dataset.goto; render(); return; }
+  const slugLink = e.target.closest('[data-slug]');
+  if (slugLink) { e.preventDefault(); S.slug = slugLink.dataset.slug; S.tab = 'overview'; load(); return; }
+  const doc = e.target.closest('[data-doc]');
+  if (doc) { S.docTab = doc.dataset.doc; render(); return; }
+  const diffEl = e.target.closest('[data-commit]');
+  if (diffEl) { toggleDiff(diffEl); return; }
+  const pill = e.target.closest('#agentPills [data-agent]');
+  if (pill && !e.ctrlKey && !e.metaKey) { e.preventDefault(); S.agent = pill.dataset.agent; S.tcFilter = ''; load(); }
+});
+document.addEventListener('input', e => {
+  if (e.target.id !== 'tcFilter') return;
+  S.tcFilter = e.target.value;
+  const pos = e.target.selectionStart;
+  render();
+  const inp = $('tcFilter'); inp.focus(); try { inp.setSelectionRange(pos, pos); } catch {}
+});
+$('feature').addEventListener('change', e => { S.slug = e.target.value; load(); });
+$('reload').addEventListener('click', load);
+fetch('/api/info').then(r => r.json()).then(i => { if (i.workspace) $('wsLine').textContent = i.workspace; }).catch(() => {});
+load();
+</script>
+</body>
+</html>

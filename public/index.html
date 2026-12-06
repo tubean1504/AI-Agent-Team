@@ -440,7 +440,9 @@ function renderPipeline() {
                : s === 'error'? '<span class="text-rose-600">!</span>'
                : '<span class="text-slate-300">○</span>';
     const txt = s === 'done' ? 'Xong' : s === 'run' ? 'Đang làm…' : s === 'error' ? 'Có lỗi' : 'Chờ';
-    return `<li class="flex items-start gap-3 p-2 rounded-lg ${s === 'run' ? 'bg-indigo-50' : ''} ${k === 'doctor' ? 'mt-3 border-t border-dashed border-slate-200 pt-3' : ''}">
+    const hist = HISTORY_AGENTS.includes(k);
+    return `<li class="flex items-start gap-3 p-2 rounded-lg ${s === 'run' ? 'bg-indigo-50' : hist ? 'hover:bg-slate-100' : ''} ${k === 'doctor' ? 'mt-3 border-t border-dashed border-slate-200 pt-3' : ''}"
+      ${hist ? `data-history="${k}" role="link" tabindex="0" style="cursor:pointer" title="Bấm để mở lịch sử làm việc của ${a.label} ở tab mới"` : ''}>
       <div class="w-5 text-center pt-0.5">${icon}</div>
       <div class="flex-1 min-w-0">
         <div class="flex items-center gap-2"><span class="text-xs font-semibold px-2 py-0.5 rounded ${BADGE[a.color]}">${a.label}</span>
@@ -451,6 +453,17 @@ function renderPipeline() {
       </div></li>`;
   }).join('');
 }
+// Bấm vào một agent → mở tab mới xem lịch sử làm việc (spec, thiết kế, code, test case và các lần thay đổi)
+const HISTORY_AGENTS = ['ba', 'leader', 'backend', 'frontend', 'tester'];
+function openAgentHistory(k) {
+  const slug = st.lastSlug ? `&slug=${encodeURIComponent(st.lastSlug)}` : '';
+  window.open(`/agent?a=${encodeURIComponent(k)}${slug}`, '_blank');
+}
+document.addEventListener('click', e => { const li = e.target.closest('#pipeline [data-history]'); if (li) openAgentHistory(li.dataset.history); });
+document.addEventListener('keydown', e => {
+  const li = e.target.closest && e.target.closest('#pipeline [data-history]');
+  if (li && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openAgentHistory(li.dataset.history); }
+});
 function setStep(k, s) { if (!AGENTS[k]) return; st.steps[k] = s; renderPipeline(); }
 
 // ---------- messages ----------

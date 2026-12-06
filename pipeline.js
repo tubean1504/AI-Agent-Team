@@ -13,6 +13,7 @@
 const fs = require('fs');
 const path = require('path');
 const bugsOf = require('./bugs');
+const lessonsOf = require('./lessons');
 
 const STAGES = ['ba', 'design', 'build', 'integrate', 'test', 'fixloop', 'deploy', 'summary'];
 const LABEL = { ba: 'BA', leader: 'Leader', backend: 'Backend', frontend: 'Frontend', tester: 'Tester', devops: 'DevOps' };
@@ -42,6 +43,12 @@ module.exports = function createPipeline({
   const relDir = slug => `docs/features/${slug}`;
   const statePath = slug => path.join(dirOf(slug), 'pipeline.json');
   const bugs = slug => bugsOf(dirOf(slug));
+  // Bài học sau khi sửa bug (docs/lessons/BE-xxx.json, FE-xxx.json), dùng chung mọi tính năng
+  const lessons = lessonsOf(workspace);
+  const lessonBlock = (owners, opts) => {
+    const d = lessons.digest(owners, opts);
+    return d.count ? d.text : '(chưa có bài học nào)';
+  };
 
   function roleText(agent) {
     for (const base of [path.join(workspace, '.claude', 'roles'), path.join(templateDir, '.claude', 'roles')]) {
@@ -207,6 +214,12 @@ module.exports = function createPipeline({
       if (!['low', 'medium', 'high'].includes(String(im.risk || '').toLowerCase())) problems.push(`${id}: "impact.risk" phải là low, medium hoặc high`);
       if (!Array.isArray(im.retestCases) || !im.retestCases.length) problems.push(`${id}: "impact.retestCases" phải liệt kê test case Tester cần chạy lại`);
       if (!Array.isArray(im.changed) || !im.changed.length) problems.push(`${id}: "impact.changed" phải liệt kê file/hàm đã sửa`);
+      // Bài học: đã đối chiếu bài học cũ, rà chỗ lỗi tương tự, tạo/cập nhật bài học (docs/lessons/HUONG-DAN.md)
+      problems.push(...lessons.checkBug(bug, st.slug, agent));
+    }
+    if (opts.fixBugs?.length) {
+      problems.push(...lessons.formatProblems(agent));
+      try { lessons.render(); } catch {}
     }
     b.render();
     if (opts.gate?.length && gate !== 'off' && !problems.length) {
@@ -277,6 +290,8 @@ module.exports = function createPipeline({
         'Kết thúc bằng tóm tắt 3–6 dòng.',
       ].join('\n');
     }
+    // Checkpoint SAU bước: thay đổi trong commit này đúng là việc của bước này (trang lịch sử agent dựa vào nhãn này)
+    if (ctx.checkpoint) ctx.checkpoint(`sau ${key}/${agent}${st.round ? ` vòng ${st.round}` : ''} · ${st.slug}`);
     st.completed[doneKey] = true;
     save(st);
     finish('done', { files: expect.filter(f => !f.startsWith('@/')), rootFiles: expect.filter(f => f.startsWith('@/')).map(f => f.slice(2)) });
@@ -287,6 +302,12 @@ module.exports = function createPipeline({
     const fail = res.find(r => r.status === 'rejected');
     if (fail) throw fail.reason;
   }
+
+  // Lỗi hay lặp lại (bài học gặp ≥ 2 lần) → nhắc dev tránh ngay khi viết code mới
+  const repeatHint = agent => {
+    const d = lessons.digest([agent], { onlyRepeat: true, maxChars: 3000 });
+    return d.count ? `\n\nLỖI HAY LẶP LẠI của ${LABEL[agent]} (từ bài học ở docs/lessons/), tránh mắc lại khi viết code:\n${d.text}` : '';
+  };
 
   const BUG_HOW = (dir, who) => `Mỗi lỗi là một file mới \`${dir}/bugs/BUG-xxx.json\` (số tiếp theo sau các file đã có) đúng mẫu trong CLAUDE.md, \`"status": "open"\`, \`"reporter": "${who}"\`.`;
 
@@ -305,10 +326,10 @@ module.exports = function createPipeline({
     async build(ctx, st) {
       await parallel([
         runStage(ctx, st, 'backend', 'build', 'Xây API + database + unit test',
-          'Đọc spec.md, system-design.md, db-design.md, api-contract.md và phần Backend trong plan.md. Xây backend + unit test, chạy test cho pass, viết handoff-backend.md.',
+          'Đọc spec.md, system-design.md, db-design.md, api-contract.md và phần Backend trong plan.md. Xây backend + unit test, chạy test cho pass, viết handoff-backend.md.' + repeatHint('backend'),
           ['handoff-backend.md'], { gate: ['backend'] }),
         runStage(ctx, st, 'frontend', 'build', 'Xây giao diện (mock API) + unit test',
-          'Đọc spec.md, system-design.md, api-contract.md và phần Frontend trong plan.md. Xây giao diện dùng mock theo api-contract, unit test main case, đảm bảo `npm test` và `npm run build` pass, viết handoff-frontend.md.',
+          'Đọc spec.md, system-design.md, api-contract.md và phần Frontend trong plan.md. Xây giao diện dùng mock theo api-contract, unit test main case, đảm bảo `npm test` và `npm run build` pass, viết handoff-frontend.md.' + repeatHint('frontend'),
           ['handoff-frontend.md'], { gate: ['frontend'] }),
       ]);
     },
@@ -367,6 +388,7 @@ module.exports = function createPipeline({
           await runStage(ctx, st, 'leader', 'triage', `Phân tích root cause ${open.map(b => b.id).join(', ')}`,
             `Phân tích các bug open/reopened trong ${dir}/bugs/: ${open.map(b => b.id).join(', ')}. Với mỗi bug: tìm root cause có bằng chứng (đọc code, log, tái hiện nếu cần), điền "rootCause", "assignee" (backend hoặc frontend), "fixGuidance", đổi "status": "assigned" (hoặc "wontfix" kèm lý do nếu chấp nhận không sửa). Nếu cần đổi api-contract.md thì cập nhật và ghi rõ.` +
             (reopened.length ? ` Bug bị MỞ LẠI: ${reopened.join(', ')}: đọc "retest" của Tester và impact-round-${st.round - 1}-*.md để xác định sửa sai hướng hay đánh giá ảnh hưởng bỏ sót, ghi rõ trong fixGuidance.` : '') +
+            ` Đối chiếu với BÀI HỌC đã có (docs/lessons/, bản đầy đủ trong file JSON); bug giống bài học nào thì ghi id bài học (vd BE-003) và cách sửa đã biết vào "fixGuidance":\n${lessonBlock(['backend', 'frontend'], { maxChars: 4000 })}\n` +
             ` Viết triage-round-${st.round}.md.`,
             [`triage-round-${st.round}.md`]);
           const still = parseBugs(st.slug).filter(b => OPEN.has(b.status)).map(b => b.id);
@@ -382,9 +404,13 @@ module.exports = function createPipeline({
           if (!st.assigned[st.round]) st.assigned[st.round] = groups;
           const plan = st.assigned[st.round];
           save(st);
+          lessons.ensureGuide();
           const tasks = Object.entries(plan).filter(([, ids]) => ids.length).map(([agent, ids]) =>
             runStage(ctx, st, agent, 'fix', `Sửa ${ids.join(', ')} + đánh giá ảnh hưởng`,
               `Sửa các bug Leader giao cho bạn: ${ids.map(id => `${dir}/bugs/${id}.json`).join(', ')} ("status": "assigned", "assignee": "${agent}"). Đọc rootCause và fixGuidance; tái hiện, sửa, thêm test; điền "fixNote" và đổi "status": "fixed". Chạy lại test. Không sửa bug của người khác.\n` +
+              `TRƯỚC KHI SỬA, làm theo hướng dẫn bài học ${lessons.guide} (đọc một lần): (1) đối chiếu từng bug với BÀI HỌC đã có dưới đây (đọc file docs/lessons/<id>.json nếu nghi giống); (2) rà code tìm chỗ khác bị lỗi tương tự (Grep theo dấu hiệu/từ khoá) và sửa luôn trong phạm vi code của bạn.\n` +
+              `Bài học hiện có của bạn (lỗi lặp nhiều ở trên):\n${lessonBlock([agent], { maxChars: 5000 })}\n` +
+              `SAU KHI SỬA: tạo bài học mới (id tiếp theo: ${lessons.nextId(agent)}) hoặc cập nhật bài học giống (tăng "occurrences", thêm "${st.slug}/BUG-xxx" vào "bugs", bổ sung dấu hiệu/phòng tránh), và điền "lessonCheck" (similar, action, lesson, sameIssueElsewhere, note) vào từng file bug đã sửa. Không sửa docs/lessons/lessons.md (công cụ tự sinh).\n` +
               `SAU KHI SỬA: dùng skill \`impact-analysis\` để đánh giá ảnh hưởng: viết ${dir}/impact-round-${st.round}-${agent}.md và điền "impact" (risk, changed, affected, contractChanged, retestCases, report) vào từng file bug đã sửa. Tester sẽ test lại dựa trên đánh giá này.`,
               [`impact-round-${st.round}-${agent}.md`], { gate: [agent], fixBugs: ids }));
           if (!tasks.length) {

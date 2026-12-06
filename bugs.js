@@ -11,7 +11,7 @@ const path = require('path');
 const STATUSES = ['open', 'assigned', 'fixed', 'verified', 'reopened', 'wontfix']; // wontfix: Leader chấp nhận không sửa
 const ASSIGNEES = ['backend', 'frontend'];
 const FIELDS = ['id', 'title', 'status', 'severity', 'reporter', 'related', 'steps', 'actual', 'expected',
-  'rootCause', 'assignee', 'fixGuidance', 'fixNote', 'impact', 'retest'];
+  'rootCause', 'assignee', 'fixGuidance', 'fixNote', 'impact', 'lessonCheck', 'retest'];
 const GENERATED_MARK = '<!-- AUTO-GENERATED';
 
 // Chuẩn hoá trạng thái (chấp nhận cả tiếng Việt, hoa/thường, emoji thừa)
@@ -135,6 +135,12 @@ module.exports = function bugsOf(featureDir) {
           if (im.changed) out.push(`  - Đã sửa: ${arr(im.changed)}`);
           if (im.affected) out.push(`  - Có thể ảnh hưởng: ${arr(im.affected)}`);
           if (im.retestCases) out.push(`  - Cần test lại: ${arr(im.retestCases)}`);
+        }
+        if (k === 'fixNote' && b.lessonCheck && typeof b.lessonCheck === 'object') {
+          const lc = b.lessonCheck, arr = v => (Array.isArray(v) ? v.join(', ') : String(v ?? ''));
+          const act = { created: 'tạo bài học mới', updated: 'cập nhật bài học', none: 'không rút bài học' }[lc.action] || lc.action || '?';
+          out.push(`- Bài học: ${act}${lc.lesson ? ` **${lc.lesson}**` : ''}${arr(lc.similar) ? ` · giống bài học: ${arr(lc.similar)} (lỗi lặp lại)` : ''}${lc.note ? ` · ${lc.note}` : ''}`);
+          if (lc.sameIssueElsewhere) out.push(`  - Rà chỗ lỗi tương tự: ${String(lc.sameIssueElsewhere).replace(/\r?\n/g, ' ')}`);
         }
       }
       for (const k of Object.keys(b)) if (!FIELDS.includes(k)) out.push(`- ${k}: ${typeof b[k] === 'object' ? JSON.stringify(b[k]) : b[k]}`);

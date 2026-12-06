@@ -184,6 +184,24 @@ Tester test → có bug ─► Leader: root cause + giao đúng người ─► 
 - **🛠 Báo lỗi công cụ:** mô tả lỗi để Tool Doctor tự sửa.
 - **Dừng**, **+ Trò chuyện mới**, **Tài liệu & code** (bấm file để xem).
 
+## 🧠 Bài học sau khi sửa bug (Backend / Frontend)
+- **Trước khi sửa** mỗi bug, dev đối chiếu với bài học đã có (công cụ đưa bản tóm tắt vào nhiệm vụ) và **rà code tìm chỗ bị lỗi tương tự** để sửa luôn.
+- **Sau khi sửa**, dev tạo bài học mới hoặc cập nhật bài học cũ: `docs/lessons/BE-001.json` (Backend), `FE-001.json` (Frontend), gồm dấu hiệu,
+  nguyên nhân gốc, cách sửa đúng, cách phòng tránh, các bug đã gặp, số lần gặp. Trong file bug ghi `lessonCheck`.
+- Công cụ **tự kiểm tra**: thiếu `lessonCheck`, không ghi kết quả rà chỗ tương tự, hoặc bug giống bài học cũ mà không cập nhật bài học
+  → trả bước sửa lại cho dev.
+- Lỗi gặp từ **2 lần** trở lên được đánh dấu 🔁 và nhắc lại cho dev ngay khi xây tính năng mới. Leader cũng thấy bài học khi phân tích bug.
+- Xem: `docs/lessons/lessons.md` (tự sinh), hoặc tab **Bài học** khi bấm Backend/Frontend ở cột Tiến độ. Hướng dẫn cho agent: `docs/lessons/HUONG-DAN.md`.
+
+## 📜 Lịch sử làm việc của từng agent
+- Bấm vào **BA / Leader / Backend / Frontend / Tester** ở cột **Tiến độ của đội** để mở tab mới (`/agent?a=ba`, vẫn cần đăng nhập).
+- **Tổng quan:** BA xem spec (+ sơ đồ spec); Leader xem thiết kế hệ thống, database, ERD, API contract, plan; Backend/Frontend xem thống kê code và handoff;
+  Tester xem bảng test case (lọc được, đếm theo mức ưu tiên) và báo cáo test. Chọn tính năng ở ô **Tính năng**; mỗi tính năng là một bản tài liệu riêng.
+- **Lịch sử thay đổi:** lấy từ checkpoint `.aidt-git`. Mỗi thay đổi ghi rõ ai làm, ở bước nào, file nào +/− bao nhiêu dòng; bấm file để xem diff.
+  Tester thấy test case được **thêm / sửa / xoá** ở mỗi lần. Cần Git và `GIT_CHECKPOINT` không tắt; file `.env` không được hiển thị.
+- **Các lần làm việc:** từ log 60 lượt chạy gần nhất: bước, tính năng, kết quả, thời gian, chi phí, số lần bị trả lại.
+- Công cụ lưu checkpoint **trước và sau** mỗi bước để biết chính xác bước nào sửa gì.
+
 ## Tool Doctor
 - Tự chạy khi phát hiện lỗi công cụ (lệnh bị chặn, Claude Code lỗi, thiếu phần mềm...), tối đa 3 lần/giờ. Tắt bằng `AUTO_FIX=off`.
 - Có sao lưu vào `backups\` trước mỗi lần sửa. Nếu bản sửa làm hỏng cú pháp `server.js`/`auth.js` thì tự hoàn tác.
