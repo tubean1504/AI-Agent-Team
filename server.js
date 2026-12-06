@@ -24,6 +24,7 @@ const projects = require('./projects')({ file: path.join(ROOT, 'projects.json'),
 const profiles = require('./profile');
 // Lịch sử trò chuyện: chats/<dự án>/<người dùng>/ (ngoài thư mục dự án)
 const chats = require('./chats')({ root: path.join(ROOT, 'chats') });
+const uploads = require('./uploads'); // ảnh chụp màn hình / PDF đính kèm trong ô chat → <WORKSPACE>/.aidt/uploads
 let WORKSPACE = path.resolve(projects.current().path);
 const CLAUDE_BIN = resolveClaudeBin();
 const makePipeline = ws => require('./pipeline')({
@@ -105,6 +106,7 @@ const AUTO_FIX_PER_HOUR = 3;
 const IGNORE = new Set(['node_modules', '.git', 'logs', '.env', 'vendor', 'target', 'dist', 'build', '.next', 'backups']);
 
 let current = null;          // job đang chạy (1 job tại một thời điểm, có thể gồm nhiều session song song)
+let lastJob = null;          // job vừa xong (giữ luồng sự kiện để trang tải lại giữa chừng vẫn nhận nốt phần cuối)
 const autoFixTimes = [];
 
 // ---------- helpers ----------
@@ -312,16 +314,34 @@ function startJob(res, { kind, user, run, onFinish, afterEnd }) {
   const log = fs.createWriteStream(logFile);
   log.write(JSON.stringify({ type: 'meta', kind, user: user?.username || null, at: new Date().toISOString() }) + '\n');
 
-  const job = { kind, children: new Set(), stopped: false, errors: [], lines: [] };
+  // subs: các trang trình duyệt "nối lại" vào job (tải lại trang, mở tab khác) qua /api/job/attach
+  const job = { id: `${stamp()}-${Math.random().toString(36).slice(2, 8)}`, kind, user: user?.username || null,
+    startedAt: Date.now(), children: new Set(), stopped: false, ended: false, errors: [], lines: [], subs: new Set() };
   current = job;
 
   res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no' });
   const send = obj => {
+    if (job.ended) return;   // job đã bị buộc kết thúc (Dừng khi bị treo): bỏ qua phần chạy muộn
     const line = JSON.stringify(obj) + '\n';
     log.write(line);
     if (job.lines.length < 20000) job.lines.push(line);
     try { res.write(line); } catch {}
+    for (const s of job.subs) { try { s.write(line); } catch {} }
   };
+  // Kết thúc job (một lần): báo done, giải phóng "current", đóng mọi luồng
+  job.finish = () => {
+    if (job.ended) return;
+    send({ type: 'done', stopped: job.stopped });
+    job.ended = true;
+    if (current === job) current = null;
+    lastJob = job;
+    log.end();
+    try { res.end(); } catch {}
+    for (const s of job.subs) { try { s.end(); } catch {} }
+    job.subs.clear();
+  };
+  job.send = send;
+  send({ type: 'job', id: job.id, kind });
 
   // Chạy một lượt `claude -p` với một token cụ thể
   const runOnce = ({ agent, prompt, sessionId, cwd, extraArgs }, tok) => new Promise(resolve => {
@@ -473,18 +493,39 @@ function startJob(res, { kind, user, run, onFinish, afterEnd }) {
     if (uniq.length && kind === 'run' && !job.stopped) {
       send({ type: 'tool_error', errors: uniq.slice(0, 10), log: rel(logFile), autoFix: AUTO_FIX });
     }
-    send({ type: 'done', stopped: job.stopped });
-    if (current === job) current = null;
-    log.end();
-    res.end();
+    if (job.ended) return;   // đã bị buộc kết thúc khi Dừng
+    job.finish();
     if (afterEnd) afterEnd();
   })();
 }
 
 function stopJob(job) {
-  if (!job) return;
+  if (!job || job.ended) return;
   job.stopped = true;
   for (const child of job.children) killTree(child);
+  // Bị treo (tiến trình không thoát, bước chờ mãi): sau 10 giây buộc kết thúc để giao diện và lần chạy sau không bị kẹt
+  setTimeout(() => {
+    if (job.ended) return;
+    for (const child of job.children) killTree(child, 'SIGKILL');
+    job.send({ type: 'stderr', text: '⏹ Việc không tự dừng sau 10 giây nên đã buộc kết thúc.' });
+    job.finish();
+  }, 10000).unref();
+}
+
+// Trang tải lại / tab khác: phát lại luồng sự kiện của job (từ dòng `from`) rồi nhận tiếp dòng mới đến khi xong
+function attachJob(req, res, url) {
+  const id = String(url.searchParams.get('id') || '');
+  const job = current || (lastJob && lastJob.id === id ? lastJob : null);
+  res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no' });
+  if (!job) return res.end(JSON.stringify({ type: 'done', none: true, attachHeader: true }) + '\n');
+  let from = job.id === id ? Math.max(0, Number(url.searchParams.get('from')) || 0) : 0;
+  if (from > job.lines.length) from = 0;
+  res.write(JSON.stringify({ type: 'job', id: job.id, kind: job.kind, attachHeader: true, from, running: !job.ended,
+    user: job.user, startedAt: job.startedAt }) + '\n');
+  for (const line of job.lines.slice(from)) res.write(line);
+  if (job.ended) return res.end();
+  job.subs.add(res);
+  req.on('close', () => job.subs.delete(res));
 }
 
 // ---------- đội agent ----------
@@ -493,14 +534,22 @@ function runTeam(res, body, user) {
   let message = String(body.message || '').trim();
   // Phân loại trước khi chạy cả đội: câu hỏi / việc vận hành / sửa nhỏ → Trợ lý, đỡ tốn 8 bước quy trình.
   // "/team ..." hoặc body.force = ép chạy cả đội.
+  // Báo lỗi / fix bug (ở cả hai chế độ) → luồng sửa lỗi của đội (mode "bugfix") để không lọt bug.
+  // "/nhanh ..." hoặc body.assistant = chỉ để Trợ lý làm.
   let routed = null;
-  if (mode === 'feature' || (mode === 'chat' && /^\/(team|feature|doi|ca-doi)\b/i.test(message))) {
-    const c = router.classify(message);
+  if (mode === 'feature' || mode === 'chat') {
+    const c = body.assistant ? { kind: 'small', forcedAssistant: true } : router.classify(message);
     message = router.stripForce(message) || message;
     if (c.forced || body.force) mode = 'feature';
+    else if (c.forcedAssistant) mode = 'chat';
+    else if (ROUTER && c.kind === 'bug') { mode = 'bugfix'; routed = { ...c, message }; }
     else if (mode === 'feature' && ROUTER && c.kind !== 'feature') { mode = 'chat'; routed = { ...c, message }; }
   }
+  // Ảnh/PDF đính kèm (đã tải lên qua /api/uploads): thêm danh sách đường dẫn vào cuối yêu cầu để agent mở bằng Read
+  const att = ['feature', 'chat', 'bugfix'].includes(mode) ? uploads.promptBlock(WORKSPACE, body.attachments) : { files: [], text: '' };
+  if (!message && att.files.length) message = 'Xem tệp đính kèm.';
   if (!['resume', 'docker'].includes(mode) && !message) return json(res, 400, { error: 'Bạn chưa nhập yêu cầu.' });
+  message += att.text;
   if (current) return json(res, 409, { error: 'Đang có việc chạy. Hãy đợi xong hoặc bấm Dừng.' });
   if (!tokens.hasAny()) {
     return json(res, 400, { error: 'Không còn Claude token dùng được. Super Admin hãy vào menu 🔑 Claude token để thêm hoặc bật lại token.' });
@@ -508,7 +557,7 @@ function runTeam(res, body, user) {
   ensureWorkspace();
   writePermissions(WORKSPACE);
 
-  if (mode === 'feature' || mode === 'resume') {
+  if (mode === 'feature' || mode === 'resume' || mode === 'bugfix') {
     let st;
     if (mode === 'resume') {
       st = pipeline.load(body.slug);
@@ -518,9 +567,12 @@ function runTeam(res, body, user) {
       // Đang chờ duyệt: có góp ý → làm lại bước đó theo góp ý; không có → coi như duyệt
       if (st.awaitingReview && String(body.revise || '').trim()) st.reviseNote = String(body.revise).trim().slice(0, 4000);
     } else {
-      st = pipeline.create(message, user);
+      st = pipeline.create(message, user, mode === 'bugfix' ? 'bugfix' : 'feature');
     }
-    return startJob(res, { kind: 'run', user, run: ctx => pipeline.execute(ctx, st) });
+    return startJob(res, { kind: 'run', user, run: ctx => {
+      if (routed) ctx.send({ type: 'routed', kind: routed.kind, reason: routed.reason, message: routed.message });
+      return pipeline.execute(ctx, st);
+    } });
   }
 
   if (mode === 'docker') {
@@ -540,7 +592,7 @@ function runTeam(res, body, user) {
 }
 
 // ---------- Tool Doctor ----------
-const TOOL_JS = ['server.js', 'launcher.js', 'auth.js', 'pipeline.js', 'tokens.js', 'bugs.js', 'guard.js', 'router.js', 'template-sync.js', 'analyze-usage.js', 'history.js', 'lessons.js', 'eval.js', 'projects.js', 'profile.js', 'chats.js'];
+const TOOL_JS = ['server.js', 'launcher.js', 'auth.js', 'pipeline.js', 'tokens.js', 'bugs.js', 'guard.js', 'router.js', 'template-sync.js', 'analyze-usage.js', 'history.js', 'lessons.js', 'eval.js', 'projects.js', 'profile.js', 'chats.js', 'uploads.js'];
 const usage = require('./analyze-usage');
 const BACKUP_ITEMS = [...TOOL_JS, 'lessons-guide.md', 'review-rubric.md', 'eval', 'projects.json', 'start.js', 'autostart.js', 'start.cmd', 'start.sh', 'CLAUDE.md', 'public', 'template', '.claude/agents', '.claude/skills'].filter((x, i, a) => a.indexOf(x) === i);
 const WATCH_SKIP = new Set(['node_modules', 'logs', 'backups', 'workspace', '.env', '.git', 'vendor', 'data']);
@@ -814,7 +866,8 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, {
         workspace: WORKSPACE, project: (({ id, name }) => ({ id, name }))(projects.current()), claudeBin: CLAUDE_BIN,
         hasToken: tokens.hasAny(), token: tokens.current()?.label || null,
-        busy: Boolean(current), busyKind: current?.kind || null,
+        busy: Boolean(current), busyKind: current?.kind || null, jobId: current?.id || null,
+        lastJob: lastJob ? { id: lastJob.id, lines: lastJob.lines.length } : null,
         autoFix: AUTO_FIX, launcher: UNDER_LAUNCHER, permission: PERMISSION_LEVEL,
       });
     }
@@ -842,7 +895,8 @@ const server = http.createServer(async (req, res) => {
         },
       });
     }
-    if (req.method === 'POST' && url.pathname === '/api/stop') { stopJob(current); return json(res, 200, { ok: true }); }
+    if (req.method === 'POST' && url.pathname === '/api/stop') { const was = Boolean(current); stopJob(current); return json(res, 200, { ok: true, wasRunning: was }); }
+    if (req.method === 'GET' && url.pathname === '/api/job/attach') return attachJob(req, res, url);
     if (req.method === 'GET' && url.pathname === '/api/pipeline/latest') {
       const st = pipeline.latest();
       return json(res, 200, st ? { slug: st.slug, task: st.task, status: st.status, stage: st.stage, round: st.round, error: st.error || null, updatedAt: st.updatedAt,
@@ -875,6 +929,18 @@ const server = http.createServer(async (req, res) => {
         if (wasCurrent) useWorkspace(projects.current().path);
         return json(res, 200, { ok: true, projects: projects.list() });
       } catch (e) { return json(res, 400, { error: e.message }); }
+    }
+    // ---------- tệp đính kèm trong ô chat (ảnh chụp giao diện lỗi, PDF) ----------
+    if (req.method === 'POST' && url.pathname === '/api/uploads') {
+      const body = await readBody(req, 15e6);   // base64 của tệp tối đa 10 MB
+      try { ensureWorkspace(); return json(res, 200, { ok: true, ...uploads.save(WORKSPACE, body) }); }
+      catch (e) { return json(res, 400, { error: e.message }); }
+    }
+    if (req.method === 'GET' && url.pathname === '/api/uploads/file') {
+      const abs = uploads.resolve(WORKSPACE, url.searchParams.get('f'));
+      if (!abs) return json(res, 404, { error: 'Không tìm thấy tệp.' });
+      res.writeHead(200, { 'Content-Type': uploads.mimeOf(abs), 'Cache-Control': 'private, max-age=86400', 'X-Content-Type-Options': 'nosniff' });
+      return fs.createReadStream(abs).pipe(res);
     }
     // ---------- lịch sử trò chuyện (của người dùng đang đăng nhập, trong dự án đang chọn) ----------
     if (url.pathname.startsWith('/api/chats')) {

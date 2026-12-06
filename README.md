@@ -61,6 +61,15 @@ tự phân tích, viết code, ghép, kiểm thử và báo tiến độ trực 
 - **Quên mật khẩu admin:** tắt server, đổi tên file `data/users.json`, rồi chạy lại lệnh khởi động.
   Một admin mới sẽ được tạo (danh sách user cũ nằm trong file đã đổi tên).
 
+## 🐞 Báo lỗi → đội sửa lỗi (không để Trợ lý tự sửa)
+- Tin nhắn có dấu hiệu lỗi (lỗi, bug, fix, không chạy / không hoạt động, bị lệch / vỡ / xộc xệch, sai số liệu, lỗi 500, test lại, kiểm tra lại…) ở **cả hai chế độ**
+  đều chạy **luồng sửa lỗi** của đội: **Tester tái hiện** (mỗi lỗi thành `bugs/BUG-xxx.json`, chưa tái hiện được vẫn ghi để Leader điều tra)
+  → **Leader** tìm nguyên nhân, giao việc → **Backend/Frontend** sửa + đánh giá ảnh hưởng + bài học → **Tester kiểm lại** (lặp đến khi hết bug) → **Leader** tổng kết.
+  Bỏ qua BA và thiết kế nên nhanh hơn chạy cả quy trình. Tài liệu ở `docs/features/<ngày>-sua-loi-.../`.
+- Gửi kèm ảnh chụp màn hình lỗi (📎 / Ctrl+V) để Tester tái hiện đúng.
+- Chỉ muốn Trợ lý xem nhanh (không qua đội): gõ `/nhanh` ở đầu tin nhắn. Muốn chạy cả quy trình từ BA: gõ `/team`.
+- Câu hỏi giải thích ("tại sao bị lỗi…", "giải thích lỗi…") mà không nhờ sửa thì Trợ lý trả lời.
+
 ## Quy trình đội agent
 Mỗi thành viên chạy trong **một session Claude riêng**. Họ không nói chuyện trực tiếp với nhau mà
 **bàn giao bằng tài liệu** trong `<WORKSPACE>\docs\features\<ngày-tên-tính-năng>\`:
@@ -96,6 +105,11 @@ Mỗi thành viên chạy trong **một session Claude riêng**. Họ không nó
   Tester dùng vai trò phù hợp (`tester-api.md` cho API/bot/CLI, `tester-mobile.md` cho app mobile), dự án bot dùng skill `bot-webhook`.
 - Dự án chưa có hồ sơ: **BA tự đề xuất** `.aidt/project.json` ở lượt đầu; bạn xem và duyệt cùng spec ở điểm dừng duyệt.
 - Dự án có sẵn `CLAUDE.md` riêng: bản gốc được giữ ở `CLAUDE.project.md`, agent đọc và ưu tiên quy tắc riêng đó.
+
+## 📎 Gửi kèm ảnh chụp màn hình / PDF
+- Trong ô nhập: bấm **📎**, hoặc **dán** ảnh vừa chụp (Windows: `Win + Shift + S` rồi `Ctrl + V`; macOS: `Cmd + Ctrl + Shift + 4` rồi `Cmd + V`), hoặc **kéo thả** tệp vào khung nhập.
+- Nhận ảnh PNG, JPG, GIF, WebP và PDF; tối đa 10 MB mỗi tệp, 8 tệp mỗi tin nhắn. Bấm ✕ trên ảnh để bỏ trước khi gửi.
+- Tệp lưu ở `<dự án>/.aidt/uploads/` (không vào git). Agent nhận đường dẫn và mở ảnh để xem, ví dụ: gửi ảnh giao diện lỗi kèm "nút Thanh toán bị lệch như ảnh".
 
 ## 🕘 Lịch sử trò chuyện
 - Nút **🕘 Lịch sử** trên thanh trên cùng: danh sách các cuộc trò chuyện của bạn trong **dự án đang chọn**: mở lại để xem và nhắn tiếp

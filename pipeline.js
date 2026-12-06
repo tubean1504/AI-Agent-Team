@@ -18,6 +18,9 @@ const lessonsOf = require('./lessons');
 const profiles = require('./profile');
 
 const STAGES = ['ba', 'design', 'build', 'integrate', 'test', 'fixloop', 'deploy', 'summary'];
+// Luồng sửa lỗi (người dùng báo lỗi / fix bug): Tester tái hiện → [Leader triage → Dev fix → Tester retest] → Leader tổng kết
+const FLOWS = { feature: STAGES, bugfix: ['report', 'fixloop', 'summary'] };
+const stagesOf = st => FLOWS[st.flow] || STAGES;
 const LABEL = { ba: 'BA', leader: 'Leader', backend: 'Backend', frontend: 'Frontend', tester: 'Tester', devops: 'DevOps' };
 const OPEN = new Set(['open', 'reopened']);
 const PENDING = new Set(['open', 'reopened', 'assigned', 'fixed']);
@@ -138,15 +141,17 @@ module.exports = function createPipeline({
     return best;
   }
 
-  function create(task, user) {
-    let slug = slugify(task);
-    for (let i = 2; fs.existsSync(dirOf(slug)); i++) slug = `${slugify(task)}-${i}`;
+  function create(task, user, flow = 'feature') {
+    if (!FLOWS[flow]) flow = 'feature';
+    const name = flow === 'bugfix' ? `sua loi ${task}` : task;
+    let slug = slugify(name);
+    for (let i = 2; fs.existsSync(dirOf(slug)); i++) slug = `${slugify(name)}-${i}`;
     fs.mkdirSync(dirOf(slug), { recursive: true });
     fs.writeFileSync(path.join(dirOf(slug), 'task.md'),
       `# Yêu cầu\n\n${task}\n\n---\nNgười yêu cầu: ${user?.username || 'không rõ'} · Thời gian: ${new Date().toLocaleString('vi-VN')}\n`);
     const ev = String(task).match(/^\s*\[eval:([\w-]+)\]/i);
     const st = {
-      slug, task, user: user?.username || null, status: 'new', stage: STAGES[0],
+      slug, task, flow, user: user?.username || null, status: 'new', stage: FLOWS[flow][0],
       round: 0, fixStep: 'check', sessions: {}, completed: {}, createdAt: new Date().toISOString(),
       toolVersion: toolVersion(), evalCase: ev ? ev[1].toLowerCase() : null, models: {},
       metrics: { gateRetries: 0, review: {}, stageMs: {} },
@@ -320,6 +325,8 @@ module.exports = function createPipeline({
     const b = bugs(st.slug);
     const { bugs: allBugs, problems: bugProblems } = b.read();
     problems.push(...bugProblems.map(p => `File bug sai định dạng: ${p}`));
+    // Luồng sửa lỗi: mỗi lỗi người dùng báo phải thành một file bug (kể cả chưa tái hiện được) để không lọt
+    if (opts.minBugs && allBugs.length < opts.minBugs) problems.push(`Chưa có file bug nào trong \`${relDir(st.slug)}/bugs/\`. Mỗi lỗi người dùng báo phải thành một file BUG-xxx.json (chưa tái hiện được vẫn tạo, "status": "open", ghi rõ đã thử gì)`);
     // Bước fix: mỗi bug được giao phải đã sửa (fixed) và có đánh giá ảnh hưởng (skill impact-analysis)
     for (const id of opts.fixBugs || []) {
       const bug = allBugs.find(x => x.id === id);
@@ -442,6 +449,20 @@ module.exports = function createPipeline({
 
   // ---------- các bước ----------
   const STEP = {
+    // Luồng sửa lỗi: Tester tái hiện lỗi người dùng báo (kèm ảnh nếu có) → mỗi lỗi một file bug → vòng sửa lỗi
+    async report(ctx, st) {
+      const dir = relDir(st.slug);
+      const related = list().filter(x => x.slug !== st.slug && x.status !== 'legacy').slice(0, 10)
+        .map(x => `  - ${relDir(x.slug)}/ (${String(x.task || '').replace(/\s+/g, ' ').slice(0, 70)})`).join('\n');
+      await runStage(ctx, st, 'tester', 'report', 'Tái hiện lỗi người dùng báo → bugs/',
+        `ĐÂY LÀ LUỒNG SỬA LỖI: người dùng báo lỗi (lưu ở ${dir}/task.md), có thể kèm ảnh chụp màn hình: mở TỪNG ảnh bằng Read. Bạn là người đầu tiên xử lý; KHÔNG tự sửa code (Leader sẽ giao Backend/Frontend sửa, sau đó bạn kiểm lại).\n` +
+        `<bao-loi-cua-nguoi-dung>\n${String(st.task).slice(0, 6000)}\n</bao-loi-cua-nguoi-dung>\n` +
+        `1. Đọc task.md, xem ảnh. Tìm tài liệu tính năng liên quan để biết hành vi ĐÚNG (spec.md, testcases.md, api-contract.md) trong:\n${related || '  - docs/features/ (chưa có tính năng nào)'}\n   và đọc code liên quan (Grep, không đọc cả dự án).\n` +
+        `2. Chạy app/test theo cách kiểm thử trong HỒ SƠ DỰ ÁN để TÁI HIỆN từng lỗi người dùng nêu. Người dùng yêu cầu "test lại tất cả / các màn / toàn bộ" thì rà đủ phạm vi đó và viết ${dir}/testcases.md cho phạm vi đã rà.\n` +
+        `3. MỖI lỗi (cả lỗi khác phát hiện thêm) là một bug riêng: ${BUG_HOW(dir, 'tester')} Ghi bước tái hiện, kết quả mong đợi / thực tế, bằng chứng (log, ảnh; ảnh người dùng gửi thì ghi đường dẫn). Lỗi người dùng báo mà CHƯA tái hiện được vẫn PHẢI tạo bug ("status": "open", ghi "chưa tái hiện được" + đã thử những gì) để Leader điều tra, không được bỏ qua.\n` +
+        `4. Viết ${dir}/test-report.md, mục "Tái hiện lỗi người dùng báo": bảng từng lỗi người dùng nêu → BUG-xxx, tái hiện được hay chưa, mức độ.`,
+        ['test-report.md'], { minBugs: 1 });
+    },
     async ba(ctx, st) {
       const pr = profiles.read(workspace);
       const needProfile = !pr.exists || pr.error;
@@ -533,6 +554,7 @@ module.exports = function createPipeline({
             `Phân tích các bug open/reopened trong ${dir}/bugs/: ${open.map(b => b.id).join(', ')}. Với mỗi bug: tìm root cause có bằng chứng (đọc code, log, tái hiện nếu cần), điền "rootCause", "assignee" (${partsOn().join(' hoặc ')}: dự án này chỉ có ${partsOn().length > 1 ? 'hai phần này' : 'phần này'}), "fixGuidance", đổi "status": "assigned" (hoặc "wontfix" kèm lý do nếu chấp nhận không sửa). Nếu cần đổi api-contract.md thì cập nhật và ghi rõ.` +
             (reopened.length ? ` Bug bị MỞ LẠI: ${reopened.join(', ')}: đọc "retest" của Tester và impact-round-${st.round - 1}-*.md để xác định sửa sai hướng hay đánh giá ảnh hưởng bỏ sót, ghi rõ trong fixGuidance.` : '') +
             ` Đối chiếu với BÀI HỌC đã có (docs/lessons/, bản đầy đủ trong file JSON); bug giống bài học nào thì ghi id bài học (vd BE-003) và cách sửa đã biết vào "fixGuidance":\n${lessonBlock(['backend', 'frontend'], { maxChars: 4000 })}\n` +
+            (st.flow === 'bugfix' ? ` Đây là LUỒNG SỬA LỖI do người dùng báo (đọc ${dir}/task.md, ảnh đính kèm và test-report.md của Tester); thư mục này không có spec/thiết kế: tài liệu thiết kế nằm ở các thư mục tính năng khác trong docs/features/.` : '') +
             ` Viết triage-round-${st.round}.md.`,
             [`triage-round-${st.round}.md`]);
           const still = parseBugs(st.slug).filter(b => OPEN.has(b.status)).map(b => b.id);
@@ -611,6 +633,7 @@ module.exports = function createPipeline({
         ? `\n\nĐÂY LÀ LƯỢT CHẠY ĐÁNH GIÁ (case "${st.evalCase}"). Ngoài summary.md, ghi thêm eval-result.json dạng {"case": "${st.evalCase}", "results": [{"ac": "<tiêu chí>", "pass": true|false, "evidence": "<TC trong test-report.md / lệnh / ảnh chứng minh>"}]} cho TỪNG tiêu chí dưới đây. Chỉ ghi "pass": true khi có bằng chứng CHẠY THẬT trong test-report.md hoặc gate-report.md; không có bằng chứng thì ghi false. Trung thực: file này dùng để đo chất lượng đội agent.\n${ec.acceptance.map((a, i) => `${i + 1}. ${a}`).join('\n')}`
         : '';
       await runStage(ctx, st, 'leader', 'summary', 'Tổng kết → summary.md',
+        (st.flow === 'bugfix' ? 'LUỒNG SỬA LỖI do người dùng báo: tóm tắt từng lỗi người dùng nêu → BUG-xxx → nguyên nhân → đã sửa gì (file) → Tester xác nhận ra sao; lỗi phát hiện thêm; rủi ro còn lại và người dùng cần kiểm tra gì. ' : '') +
         `Viết summary.md theo vai trò (phần TỔNG KẾT). Thống kê bug: tổng ${c.total}, đã xác nhận ${c.verified}, không sửa (wontfix) ${c.wontfix}, còn mở ${c.open}. Kết quả kiểm tra tự động ở gate-report.md.${evalPart}`,
         evalPart ? ['summary.md', 'eval-result.json'] : ['summary.md']);
     },
@@ -634,7 +657,8 @@ module.exports = function createPipeline({
       st.resumed = false;
       save(st);
     }
-    ctx.send({ type: 'pipeline', slug: st.slug, dir: relDir(st.slug), task: st.task, stage: st.stage, round: st.round, resumed: Boolean(st.resumed) });
+    ctx.send({ type: 'pipeline', slug: st.slug, dir: relDir(st.slug), task: st.task, stage: st.stage, round: st.round, resumed: Boolean(st.resumed), flow: st.flow || 'feature' });
+    const STAGES = stagesOf(st);
     try {
       for (let i = Math.max(0, STAGES.indexOf(st.stage)); i < STAGES.length; i++) {
         st.stage = STAGES[i];
@@ -697,5 +721,5 @@ module.exports = function createPipeline({
     ctx.send({ type: 'docker_changed' });
   }
 
-  return { create, load, latest, list, execute, parseBugs, runDevops, STAGES, workspace };
+  return { create, load, latest, list, execute, parseBugs, runDevops, STAGES, FLOWS, workspace };
 };

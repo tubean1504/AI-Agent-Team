@@ -17,6 +17,12 @@
   .pulse-dot { animation: pulse 1.4s ease-in-out infinite; }
   @keyframes pulse { 0%,100% { opacity: 1 } 50% { opacity: .35 } }
   .prose pre { background: #0f172a; color: #e2e8f0; }
+  /* Tệp đính kèm (ảnh chụp màn hình / PDF) */
+  .att-item { position: relative; }
+  .att-thumb { width: 64px; height: 64px; object-fit: cover; border-radius: 8px; border: 1px solid #cbd5e1; background: #f8fafc; display: grid; place-items: center; font-size: 12px; color: #64748b; text-align: center; }
+  .att-del { position: absolute; top: -8px; right: -8px; width: 20px; height: 20px; border-radius: 9999px; background: #334155; color: #fff; font-size: 11px; line-height: 20px; text-align: center; }
+  .att-msg img { max-height: 160px; max-width: 100%; border-radius: 8px; background: #fff; }
+  #composer.att-drop { outline: 2px dashed #6366f1; outline-offset: -6px; }
 </style>
 </head>
 <body class="bg-slate-50 text-slate-800 h-screen flex flex-col">
@@ -95,14 +101,18 @@
     </div>
 
     <!-- Composer -->
-    <div class="border-t border-slate-200 bg-white">
+    <div id="composer" class="border-t border-slate-200 bg-white">
       <div class="max-w-3xl mx-auto px-4 py-3">
         <div class="flex flex-wrap gap-2 mb-2" role="radiogroup" aria-label="Chế độ">
           <button data-mode="feature" class="mode-btn text-sm px-3 py-1.5 rounded-full border">🧩 Làm tính năng mới (cả đội)</button>
           <button data-mode="chat" class="mode-btn text-sm px-3 py-1.5 rounded-full border">💬 Hỏi nhanh / sửa nhỏ</button>
         </div>
         <p id="modeHint" class="text-xs text-slate-500 mb-2"></p>
+        <div id="attachList" class="hidden flex flex-wrap gap-3 mb-2 pt-2"></div>
         <div class="flex items-end gap-2">
+          <input id="attachInput" type="file" accept="image/png,image/jpeg,image/gif,image/webp,application/pdf" multiple class="hidden">
+          <button id="btnAttach" type="button" title="Đính kèm ảnh chụp màn hình hoặc PDF (cũng có thể dán Ctrl+V hoặc kéo thả vào đây)"
+            aria-label="Đính kèm ảnh hoặc PDF" class="h-12 px-3 shrink-0 rounded-xl border border-slate-300 text-xl hover:bg-slate-50 disabled:opacity-50">📎</button>
           <label for="input" class="sr-only">Nhập yêu cầu</label>
           <textarea id="input" rows="2"
             class="flex-1 resize-none rounded-xl border border-slate-300 px-4 py-3 focus:outline-none focus:ring-2 focus:ring-indigo-500"
@@ -110,7 +120,7 @@
           <button id="btnSend" class="h-12 px-5 rounded-xl bg-indigo-600 text-white font-medium hover:bg-indigo-700 disabled:opacity-50">Gửi</button>
           <button id="btnStop" class="hidden h-12 px-5 rounded-xl bg-rose-600 text-white font-medium hover:bg-rose-700">Dừng</button>
         </div>
-        <p class="text-xs text-slate-400 mt-1">Enter để gửi · Shift + Enter để xuống dòng</p>
+        <p class="text-xs text-slate-400 mt-1">Enter để gửi · Shift + Enter để xuống dòng · 📎, dán (Ctrl+V) hoặc kéo thả để gửi kèm ảnh chụp giao diện lỗi</p>
       </div>
     </div>
   </main>
@@ -434,8 +444,8 @@ const EXAMPLES = [
   ['Form liên hệ', 'Làm form liên hệ gồm họ tên, email, nội dung; lưu vào database và hiển thị danh sách cho admin.'],
 ];
 const MODE_HINT = {
-  feature: 'Mỗi thành viên làm trong session riêng, bàn giao bằng tài liệu: BA → Leader thiết kế → Backend ‖ Frontend → Tester → vòng sửa lỗi (Leader tìm nguyên nhân, giao dev, Tester kiểm lại). Có thể mất vài chục phút.',
-  chat: 'Hỏi hoặc nhờ sửa nhỏ với Trợ lý, không chạy cả quy trình. Trợ lý nhớ nội dung cuộc trò chuyện này.',
+  feature: 'Mỗi thành viên làm trong session riêng, bàn giao bằng tài liệu: BA → Leader thiết kế → Backend ‖ Frontend → Tester → vòng sửa lỗi (Leader tìm nguyên nhân, giao dev, Tester kiểm lại). Có thể mất vài chục phút. Báo lỗi / fix bug → đội chạy luồng sửa lỗi (Tester tái hiện → Leader → Dev → Tester kiểm lại).',
+  chat: 'Hỏi hoặc nhờ sửa nhỏ với Trợ lý, không chạy cả quy trình. Báo lỗi / fix bug vẫn giao đội sửa lỗi để không lọt bug (gõ /nhanh ở đầu nếu chỉ muốn Trợ lý làm).',
 };
 
 const $ = id => document.getElementById(id);
@@ -517,6 +527,8 @@ function save(localOnly) {
   if (st.chatId) localStorage.setItem('chatId', st.chatId); else localStorage.removeItem('chatId');
   if (!localOnly) { clearTimeout(chatTimer); chatTimer = setTimeout(saveChatNow, 1200); }
   localStorage.setItem('chatHtml', $('messages').innerHTML);
+  // vị trí trong luồng sự kiện của job ứng với HTML vừa lưu → tải lại trang thì nối lại đúng chỗ, không lặp
+  if (st.jobId) { localStorage.setItem('jobId', st.jobId); localStorage.setItem('jobPos', String(st.jobPos || 0)); }
   localStorage.setItem('steps', JSON.stringify(st.steps));
   localStorage.setItem('sessionId', st.sessionId);
   localStorage.setItem('stageTitle', JSON.stringify(st.stageTitle));
@@ -563,10 +575,13 @@ function setStep(k, s) { if (!AGENTS[k]) return; st.steps[k] = s; renderPipeline
 
 // ---------- messages ----------
 function hideEmpty() { $('empty').classList.add('hidden'); }
-function addUser(text) {
+function addUser(text, atts = []) {
   hideEmpty(); st.lastBlock = null;
+  const files = atts.filter(a => a.file).map(a => a.type.startsWith('image/')
+    ? `<a href="${attUrl(a.file)}" target="_blank" rel="noopener" title="${esc(a.name)}"><img src="${attUrl(a.file)}" alt="${esc(a.name)}"></a>`
+    : `<a href="${attUrl(a.file)}" target="_blank" rel="noopener" class="underline">📄 ${esc(a.name)}</a>`).join('');
   $('messages').insertAdjacentHTML('beforeend',
-    `<div class="flex justify-end"><div class="max-w-[85%] bg-indigo-600 text-white rounded-2xl rounded-br-sm px-4 py-3 whitespace-pre-wrap">${esc(text)}</div></div>`);
+    `<div class="flex justify-end"><div class="max-w-[85%] bg-indigo-600 text-white rounded-2xl rounded-br-sm px-4 py-3 whitespace-pre-wrap">${esc(text)}${files ? `<div class="att-msg flex flex-wrap gap-2 mt-2">${files}</div>` : ''}</div></div>`);
   scrollDown();
 }
 function addText(agentKey, text) {
@@ -651,17 +666,23 @@ function reviewBox(slug, stage, dir, files) {
       <button class="btn-revise px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-slate-800 hover:bg-slate-100" data-slug="${esc(slug)}">✏️ Làm lại theo góp ý</button>
     </div>`;
 }
-const STAGE_NAME = { ba: 'BA phân tích', design: 'Leader thiết kế', build: 'Backend & Frontend xây dựng', integrate: 'Ghép UI + API', test: 'Tester kiểm thử', fixloop: 'Vòng sửa lỗi', deploy: 'DevOps đóng gói Docker', summary: 'Tổng kết' };
+const STAGE_NAME = { report: 'Tester tái hiện lỗi', ba: 'BA phân tích', design: 'Leader thiết kế', build: 'Backend & Frontend xây dựng', integrate: 'Ghép UI + API', test: 'Tester kiểm thử', fixloop: 'Vòng sửa lỗi', deploy: 'DevOps đóng gói Docker', summary: 'Tổng kết' };
 
 function handle(ev) {
+  // Nối lại vào job (tải lại trang / tab khác): dòng đầu cho biết job nào và phát lại từ dòng thứ mấy
+  if (ev.attachHeader) { if (!ev.none) { st.jobId = ev.id; st.jobPos = ev.from || 0; } return; }
+  if (ev.type === 'job') { st.jobId = ev.id; st.jobPos = 0; }
+  st.jobPos = (st.jobPos || 0) + 1;
   const top = st.runKind === 'doctor' ? 'doctor' : st.runKind === 'docker' ? 'devops' : (st.pipelineActive ? 'leader' : 'assistant');
   const who = AGENTS[ev.agent] ? ev.agent : top;
   switch (ev.type) {
     case 'pipeline':
-      st.pipelineActive = true; st.lastSlug = ev.slug; st.round = ev.round || 0;
+      st.pipelineActive = true; st.lastSlug = ev.slug; st.round = ev.round || 0; st.flow = ev.flow || 'feature';
       if (!ev.resumed) { st.steps = {}; st.stageTitle = {}; }
       renderPipeline();
-      addNotice(`${ev.resumed ? '▶ Tiếp tục' : '🚀 Bắt đầu'} quy trình. Mỗi thành viên làm trong <b>session riêng</b> và bàn giao bằng tài liệu ở <code>${esc(ev.dir)}/</code>`, 'ok');
+      addNotice(ev.flow === 'bugfix'
+        ? `${ev.resumed ? '▶ Tiếp tục' : '🐞 Bắt đầu'} <b>luồng sửa lỗi</b>: Tester tái hiện lỗi → Leader tìm nguyên nhân, giao việc → Backend/Frontend sửa + đánh giá ảnh hưởng → Tester kiểm lại (lặp đến khi hết bug) → Leader tổng kết. Tài liệu ở <code>${esc(ev.dir)}/</code>`
+        : `${ev.resumed ? '▶ Tiếp tục' : '🚀 Bắt đầu'} quy trình. Mỗi thành viên làm trong <b>session riêng</b> và bàn giao bằng tài liệu ở <code>${esc(ev.dir)}/</code>`, 'ok');
       break;
     case 'stage': {
       const label = ev.title + (ev.round ? ` (vòng ${ev.round})` : '');
@@ -693,7 +714,7 @@ function handle(ev) {
       if (ev.status === 'done') {
         const b = ev.bugs || {};
         st.lastSlug = null;
-        addNotice(`✅ <b>Hoàn thành tính năng.</b> Bug: ${b.total || 0} (đã xác nhận sửa ${b.verified || 0}, còn mở ${b.open || 0}).
+        addNotice(`✅ <b>${st.flow === 'bugfix' ? 'Hoàn thành sửa lỗi' : 'Hoàn thành tính năng'}.</b> Bug: ${b.total || 0} (đã xác nhận sửa ${b.verified || 0}, còn mở ${b.open || 0}).
           Xem <button class="file underline font-medium" data-p="${esc(ev.dir)}/summary.md">summary.md</button> để biết cách chạy thử.`);
       } else if (ev.status === 'review') {
         addNotice(reviewBox(ev.slug, ev.reviewStage, ev.dir, ev.files));
@@ -707,6 +728,10 @@ function handle(ev) {
       st.sessionId = ev.sessionId;
       break;
     case 'routed': {
+      if (ev.kind === 'bug') {
+        addNotice(`🧭 Nhận diện là <b>báo lỗi</b>: ${esc(ev.reason)} <span class="text-xs text-slate-500">(chỉ muốn Trợ lý xem nhanh thì gõ <code>/nhanh</code> ở đầu tin nhắn)</span>`, 'ok');
+        break;
+      }
       const KIND = { question: 'câu hỏi', ops: 'việc vận hành', small: 'sửa nhỏ' };
       st.pipelineActive = false; st.steps = {}; renderPipeline();
       st.routedText = ev.message;
@@ -809,21 +834,28 @@ function handle(ev) {
 }
 
 // ---------- run ----------
+const attachUrl = () => `/api/job/attach?id=${encodeURIComponent(st.jobId || '')}&from=${st.jobPos || 0}`;
 async function stream(url, payload) {
-  const res = await fetch(url, {
+  const res = await fetch(url, payload === null ? { cache: 'no-store' } : {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
   });
   if (res.status === 401) { location.href = '/login'; return; }
+  // Đang có việc khác chạy (bắt đầu trước khi tải lại trang, hoặc ở tab khác): hiển thị tiếp việc đó, nút Dừng vẫn dùng được
+  if (res.status === 409 && payload !== null) {
+    addNotice('⏳ Đang có một việc chạy từ trước. Dưới đây là tiến độ của việc đó; bấm <b>Dừng</b> nếu muốn dừng rồi gửi lại yêu cầu.', 'error');
+    return stream(attachUrl(), null);
+  }
   if (res.status === 403 && st.me?.mustChangePassword) { openAccount(true); }
   if (!res.ok) {
     const e = await res.json().catch(() => ({}));
     addNotice('⚠️ ' + esc(e.error || 'Không gửi được yêu cầu.'), 'error');
     return;
   }
-  const reader = res.body.getReader(); const dec = new TextDecoder(); let buf = '';
+  const reader = res.body.getReader(); const dec = new TextDecoder(); let buf = '', lastSave = Date.now();
   for (;;) {
     const { value, done } = await reader.read();
     if (done) break;
+    if (Date.now() - lastSave > 3000) { lastSave = Date.now(); setTimeout(() => save(true)); }  // tải lại trang giữa chừng không mất tiến độ
     buf += dec.decode(value, { stream: true });
     let i;
     while ((i = buf.indexOf('\n')) >= 0) {
@@ -865,13 +897,68 @@ async function afterJob() {
   if (st.pendingDoctor) { const p = st.pendingDoctor; st.pendingDoctor = null; await runDoctor(p); }
 }
 
+// ---------- Đính kèm ảnh chụp màn hình / PDF (lưu ở <dự án>/.aidt/uploads, agent mở bằng Read) ----------
+const ATT_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'application/pdf'];
+const ATT_MAX_MB = 10, ATT_MAX_COUNT = 8;
+let attachments = [];   // { name, type, file (null khi đang tải lên) }
+const attUrl = f => '/api/uploads/file?f=' + encodeURIComponent(f);
+function renderAttachments() {
+  const box = $('attachList');
+  box.classList.toggle('hidden', !attachments.length);
+  box.innerHTML = attachments.map((a, i) => `<div class="att-item" title="${esc(a.name)}">
+      ${a.file && a.type.startsWith('image/') ? `<img class="att-thumb" src="${attUrl(a.file)}" alt="${esc(a.name)}">`
+        : `<div class="att-thumb">${a.file ? '📄 PDF' : '⏳<br>đang tải'}</div>`}
+      <button type="button" class="att-del" data-i="${i}" aria-label="Bỏ tệp ${esc(a.name)}">✕</button></div>`).join('');
+}
+async function addFiles(list) {
+  for (const f of [...(list || [])]) {
+    if (attachments.length >= ATT_MAX_COUNT) { alert(`Tối đa ${ATT_MAX_COUNT} tệp cho mỗi tin nhắn.`); break; }
+    if (!ATT_TYPES.includes(f.type)) { alert(`"${f.name}": chỉ nhận ảnh PNG, JPG, GIF, WebP hoặc PDF.`); continue; }
+    if (f.size > ATT_MAX_MB * 1024 * 1024) { alert(`"${f.name}" quá lớn (tối đa ${ATT_MAX_MB} MB).`); continue; }
+    const a = { name: f.name || 'anh-chup-man-hinh.png', type: f.type, file: null };
+    attachments.push(a); renderAttachments();
+    try {
+      const data = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => no(r.error); r.readAsDataURL(f); });
+      const r = await fetch('/api/uploads', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: a.name, type: f.type, data }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || 'HTTP ' + r.status);
+      a.file = j.file;
+    } catch (e) {
+      attachments = attachments.filter(x => x !== a);
+      alert(`Không tải lên được "${a.name}": ${e.message}`);
+    }
+    renderAttachments();
+  }
+}
+$('btnAttach').onclick = () => $('attachInput').click();
+$('attachInput').onchange = e => { addFiles(e.target.files); e.target.value = ''; };
+$('attachList').onclick = e => { const b = e.target.closest('.att-del'); if (b) { attachments.splice(Number(b.dataset.i), 1); renderAttachments(); } };
+// Dán ảnh chụp màn hình (Win+Shift+S / PrtSc rồi Ctrl+V)
+$('input').addEventListener('paste', e => {
+  const files = [...(e.clipboardData?.files || [])];
+  if (!files.length) return;
+  if (!e.clipboardData.getData('text/plain')) e.preventDefault();
+  addFiles(files);
+});
+// Kéo thả tệp vào khung nhập
+$('composer').addEventListener('dragover', e => { if ([...(e.dataTransfer?.types || [])].includes('Files')) { e.preventDefault(); $('composer').classList.add('att-drop'); } });
+$('composer').addEventListener('dragleave', e => { if (!$('composer').contains(e.relatedTarget)) $('composer').classList.remove('att-drop'); });
+$('composer').addEventListener('drop', e => { if (!e.dataTransfer?.files?.length) return; e.preventDefault(); $('composer').classList.remove('att-drop'); if (!st.busy) addFiles(e.dataTransfer.files); });
+
 async function send(text) {
   text = text.trim();
-  if (!text || st.busy) return;
-  addUser(text);
+  if (st.busy) return;
+  if (attachments.some(a => !a.file)) return alert('Tệp đang tải lên, đợi một chút rồi gửi.');
+  const atts = attachments.slice(), files = atts.map(a => a.file);
+  if (!text && !files.length) return;
+  if (!text) text = 'Xem ảnh/tệp đính kèm.';
+  addUser(text, atts);
+  save(true);
   $('input').value = '';
+  attachments = []; renderAttachments();
+  st.lastAttachments = files;
   if (st.mode === 'feature') { st.steps = {}; st.stageTitle = {}; st.round = 0; renderPipeline(); }
-  await runJob('run', '/api/run', { message: text, mode: st.mode, sessionId: st.sessionId });
+  await runJob('run', '/api/run', { message: text, mode: st.mode, sessionId: st.sessionId, attachments: files });
 }
 
 async function runDoctor(payload) {
@@ -894,6 +981,7 @@ function setBusy(b) {
   if ($('btnOptimize')) $('btnOptimize').disabled = b;
   $('btnDocker').disabled = b;
   $('input').disabled = b;
+  $('btnAttach').disabled = b;
   const doc = st.runKind === 'doctor';
   $('status').textContent = b ? (doc ? '● Tool Doctor đang sửa lỗi…' : st.runKind === 'docker' ? '● Đang chạy Docker…' : '● Đội đang làm việc…') : '● Sẵn sàng';
   $('status').className = 'text-sm px-3 py-1 rounded-full ' +
@@ -1312,7 +1400,7 @@ document.addEventListener('click', e => {
     if (st.busy) return alert('Đang có việc chạy. Hãy đợi xong hoặc bấm Dừng.');
     document.querySelectorAll('.btn-force').forEach(x => x.remove());
     st.steps = {}; st.stageTitle = {}; st.round = 0; renderPipeline();
-    runJob('run', '/api/run', { message: st.routedText, mode: 'feature', force: true });
+    runJob('run', '/api/run', { message: st.routedText, mode: 'feature', force: true, attachments: st.lastAttachments || [] });
     return;
   }
   const bo = e.target.closest('.btn-optimize');
@@ -1326,8 +1414,9 @@ $('btnSend').onclick = () => send($('input').value);
 $('input').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send($('input').value); } });
 $('btnStop').onclick = async () => {
   if (!confirm('Dừng đội agent? Phần việc đang làm dở sẽ bị ngắt.')) return;
-  await fetch('/api/stop', { method: 'POST' });
-  addActivity(st.runKind === 'doctor' ? 'doctor' : 'leader', '⏹ Đang dừng tất cả các session…', 'error');
+  const r = await fetch('/api/stop', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).then(x => x.json()).catch(() => ({}));
+  addActivity(st.runKind === 'doctor' ? 'doctor' : 'leader', r.wasRunning === false ? '⏹ Không còn việc nào đang chạy.' : '⏹ Đang dừng tất cả các session… (bị treo thì tự buộc dừng sau 10 giây)', 'error');
+  if (r.wasRunning === false) setBusy(false);
 };
 // Hiển thị một cuộc trò chuyện (null = cuộc mới trống)
 function applyChat(c) {
@@ -1433,6 +1522,8 @@ $('btnMenu').onclick = () => { $('sidebar').classList.toggle('hidden'); $('sideb
   try { st.stageTitle = JSON.parse(localStorage.getItem('stageTitle') || '{}'); } catch {}
   st.round = Number(localStorage.getItem('round') || 0);
   st.chatId = localStorage.getItem('chatId') || null;
+  st.jobId = localStorage.getItem('jobId') || null;
+  st.jobPos = Number(localStorage.getItem('jobPos') || 0);
   for (const k in st.steps) if (st.steps[k] === 'run') st.steps[k] = 'wait';
   renderPipeline();
   const saved = localStorage.getItem('chatHtml');
@@ -1459,7 +1550,14 @@ $('btnMenu').onclick = () => { $('sidebar').classList.toggle('hidden'); $('sideb
       $('status').className = 'text-sm px-3 py-1 rounded-full bg-rose-100 text-rose-700';
       addNotice(`⚠️ Chưa có Claude token dùng được. ${st.me?.role === 'superadmin' ? '<br><button class="btn-open-tokens mt-2 px-3 py-1.5 rounded-lg bg-indigo-600 text-white hover:bg-indigo-700">🔑 Thêm token</button>' : 'Hãy báo Super Admin thêm token.'}`, 'error');
     }
-    if (info.busy) addNotice('Đội agent vẫn đang chạy một việc trước đó. Bạn có thể bấm Dừng nếu muốn.', 'error');
+    // Đang có việc chạy (hoặc việc vừa xong mà trang chưa nhận hết): nối lại, hiển thị tiếp tiến độ, có nút Dừng
+    const missedEnd = !info.busy && info.lastJob && info.lastJob.id === st.jobId && info.lastJob.lines > st.jobPos;
+    if (info.busy || missedEnd) {
+      hideEmpty();
+      if (info.busy && info.jobId !== st.jobId) addNotice('⏳ Đội agent đang làm một việc bắt đầu từ trước (hoặc ở tab khác). Đang hiển thị tiến độ, bấm <b>Dừng</b> nếu muốn dừng.', 'ok');
+      else if (info.busy) addActivity(info.busyKind === 'doctor' ? 'doctor' : 'leader', '🔄 Đã kết nối lại, hiển thị tiếp tiến độ…');
+      runJob(info.busyKind === 'doctor' ? 'doctor' : 'run', attachUrl(), null);
+    }
     if (!info.busy) {
       const p = await (await fetch('/api/pipeline/latest', { cache: 'no-store' })).json().catch(() => ({}));
       if (p.slug && p.status === 'review') {
