@@ -293,6 +293,16 @@
         <p id="prjMsg" class="text-sm mt-2"></p>
       </section>
       <section class="border-t pt-6">
+        <h4 class="font-semibold mb-1">Phân tích dự án đang chọn</h4>
+        <p class="text-xs text-slate-500 mb-3"><b>Leader</b> đọc cấu trúc code → <code>docs/overview/code-structure.md</code>, rồi <b>BA</b> đọc tài liệu có sẵn + code → spec tổng quan <code>docs/overview/spec-overview.md</code>.
+          Dùng khi vừa thêm dự án có sẵn, hoặc code đã đổi nhiều (chạy lại sẽ cập nhật tài liệu cũ). Không sửa code.</p>
+        <div class="flex flex-wrap items-center gap-3">
+          <input id="obNote" class="flex-1 min-w-[14rem] h-11 rounded-xl border border-slate-300 px-3 text-sm" placeholder="Ghi chú (không bắt buộc): vd chỉ tập trung phần admin" />
+          <button id="obRun" class="h-11 px-5 rounded-xl bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50">🔍 Phân tích dự án</button>
+        </div>
+        <p id="obState" class="text-xs text-slate-500 mt-2"></p>
+      </section>
+      <section class="border-t pt-6">
         <h4 class="font-semibold mb-1">Hồ sơ dự án đang chọn</h4>
         <p class="text-xs text-slate-500 mb-3">Lưu ở <code>.aidt/project.json</code>. Quy trình dựa vào đây để bỏ bước thừa (vd dự án chỉ có API thì không có Frontend), chọn cách kiểm thử và Docker.
           Chưa có hồ sơ thì BA sẽ đề xuất ở lượt đầu để bạn duyệt.</p>
@@ -329,6 +339,9 @@
           <p class="sm:col-span-2 text-xs text-slate-500">Dự án có sẵn code: công cụ thêm <code>.claude/</code>, <code>CLAUDE.md</code>, <code>docs/</code>, <code>.aidt/</code> vào thư mục.
             Nếu dự án đã có <code>CLAUDE.md</code> riêng, bản gốc được giữ ở <code>CLAUDE.project.md</code> và agent vẫn tuân thủ.</p>
           <label class="sm:col-span-2 flex items-center gap-2 text-sm"><input id="prjSelectNew" type="checkbox" class="w-4 h-4" checked /> Chọn dự án này ngay</label>
+          <label class="sm:col-span-2 flex items-start gap-2 text-sm"><input id="prjOnboardNew" type="checkbox" class="w-4 h-4 mt-0.5" checked />
+            <span>🔍 Thư mục đã có code: cho <b>Leader</b> đọc cấu trúc code và <b>BA</b> viết spec tổng quan dự án ngay sau khi thêm
+              <span class="block text-xs text-slate-500">Kết quả ở <code>docs/overview/code-structure.md</code> và <code>docs/overview/spec-overview.md</code>; các tính năng sau đọc tài liệu này trước nên nhanh và ít tốn token hơn. Không sửa code của bạn.</span></span></label>
           <div class="sm:col-span-2"><button id="prjAdd" class="h-11 px-5 rounded-xl bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50">+ Thêm dự án</button></div>
         </form>
       </section>
@@ -666,7 +679,7 @@ function reviewBox(slug, stage, dir, files) {
       <button class="btn-revise px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-slate-800 hover:bg-slate-100" data-slug="${esc(slug)}">✏️ Làm lại theo góp ý</button>
     </div>`;
 }
-const STAGE_NAME = { report: 'Tester tái hiện lỗi', ba: 'BA phân tích', design: 'Leader thiết kế', build: 'Backend & Frontend xây dựng', integrate: 'Ghép UI + API', test: 'Tester kiểm thử', fixloop: 'Vòng sửa lỗi', deploy: 'DevOps đóng gói Docker', summary: 'Tổng kết' };
+const STAGE_NAME = { scan: 'Leader đọc cấu trúc code', overview: 'BA viết spec tổng quan', report: 'Tester tái hiện lỗi', ba: 'BA phân tích', design: 'Leader thiết kế', build: 'Backend & Frontend xây dựng', integrate: 'Ghép UI + API', test: 'Tester kiểm thử', fixloop: 'Vòng sửa lỗi', deploy: 'DevOps đóng gói Docker', summary: 'Tổng kết' };
 
 function handle(ev) {
   // Nối lại vào job (tải lại trang / tab khác): dòng đầu cho biết job nào và phát lại từ dòng thứ mấy
@@ -680,7 +693,9 @@ function handle(ev) {
       st.pipelineActive = true; st.lastSlug = ev.slug; st.round = ev.round || 0; st.flow = ev.flow || 'feature';
       if (!ev.resumed) { st.steps = {}; st.stageTitle = {}; }
       renderPipeline();
-      addNotice(ev.flow === 'bugfix'
+      addNotice(ev.flow === 'onboard'
+        ? `${ev.resumed ? '▶ Tiếp tục' : '🔍 Bắt đầu'} <b>phân tích dự án có sẵn</b>: Leader đọc cấu trúc code → BA đọc tài liệu + code và viết spec tổng quan. Không sửa code. Tài liệu ở <code>docs/overview/</code>`
+        : ev.flow === 'bugfix'
         ? `${ev.resumed ? '▶ Tiếp tục' : '🐞 Bắt đầu'} <b>luồng sửa lỗi</b>: Tester tái hiện lỗi → Leader tìm nguyên nhân, giao việc → Backend/Frontend sửa + đánh giá ảnh hưởng → Tester kiểm lại (lặp đến khi hết bug) → Leader tổng kết. Tài liệu ở <code>${esc(ev.dir)}/</code>`
         : `${ev.resumed ? '▶ Tiếp tục' : '🚀 Bắt đầu'} quy trình. Mỗi thành viên làm trong <b>session riêng</b> và bàn giao bằng tài liệu ở <code>${esc(ev.dir)}/</code>`, 'ok');
       break;
@@ -711,7 +726,14 @@ function handle(ev) {
       break;
     case 'pipeline_end':
       st.pipelineActive = false;
-      if (ev.status === 'done') {
+      if (ev.status === 'done' && st.flow === 'onboard') {
+        st.lastSlug = null;
+        st.overview = ['docs/overview/code-structure.md', 'docs/overview/spec-overview.md'];
+        addNotice(`✅ <b>Đã phân tích xong dự án.</b> Xem
+          <button class="file underline font-medium" data-p="docs/overview/spec-overview.md">spec-overview.md</button> (nghiệp vụ, chức năng, câu hỏi mở) và
+          <button class="file underline font-medium" data-p="docs/overview/code-structure.md">code-structure.md</button> (cấu trúc code, cách chạy).
+          Có chỗ sai thì nhắn để sửa; xong thì nhắn yêu cầu tính năng mới như bình thường.`);
+      } else if (ev.status === 'done') {
         const b = ev.bugs || {};
         st.lastSlug = null;
         addNotice(`✅ <b>${st.flow === 'bugfix' ? 'Hoàn thành sửa lỗi' : 'Hoàn thành tính năng'}.</b> Bug: ${b.total || 0} (đã xác nhận sửa ${b.verified || 0}, còn mở ${b.open || 0}).
@@ -1227,7 +1249,9 @@ async function loadProjects() {
   renderProjects(d);
   loadProfile();
 }
-function openProjects() { $('prjMsg').textContent = ''; $('pfMsg').textContent = ''; $('projectsDlg').classList.remove('hidden'); loadProjects(); }
+function openProjects() {
+  $('obState').textContent = st.overview?.length ? `Đã có: ${st.overview.join(', ')}. Bấm để cập nhật theo code hiện tại.` : 'Dự án này chưa được phân tích.';
+  $('prjMsg').textContent = ''; $('pfMsg').textContent = ''; $('projectsDlg').classList.remove('hidden'); loadProjects(); }
 $('wsPath').onclick = openProjects;
 $('projectsClose').onclick = () => $('projectsDlg').classList.add('hidden');
 $('pfType').onchange = () => { const t = PF?.types[$('pfType').value]; if (t) fillProfileFields({ type: $('pfType').value, ...t }); };
@@ -1256,14 +1280,24 @@ $('prjForm').onsubmit = async e => {
   if (!name || !dir) return msg('prjMsg', 'Hãy nhập tên dự án và thư mục.');
   $('prjAdd').disabled = true;
   try {
-    const sel = $('prjSelectNew').checked;
-    await api('/api/projects', { name, path: dir, type: $('prjTypeNew').value || null, select: sel });
+    const sel = $('prjSelectNew').checked, onboard = $('prjOnboardNew').checked;
+    const d = await api('/api/projects', { name, path: dir, type: $('prjTypeNew').value || null, select: sel });
+    // Dự án có sẵn code → sau khi tải lại trang tự chạy luồng phân tích (Leader + BA)
+    if (sel && onboard && d.hasCode) sessionStorage.setItem('aidtOnboard', '1');
     if (sel) return location.reload();
     $('prjName').value = ''; $('prjPath').value = '';
-    msg('prjMsg', '✔ Đã thêm dự án.', true); loadProjects();
+    msg('prjMsg', onboard && d.hasCode ? '✔ Đã thêm dự án. Chọn dự án này rồi bấm "🔍 Phân tích dự án" để Leader + BA viết tài liệu tổng quan.' : '✔ Đã thêm dự án.', true); loadProjects();
   } catch (err) { msg('prjMsg', err.message); }
   finally { $('prjAdd').disabled = false; }
 };
+// Luồng nhận dự án có sẵn: Leader đọc cấu trúc code → BA viết spec tổng quan (docs/overview/)
+function runOnboard(note) {
+  if (st.busy) return alert('Đang có việc chạy. Hãy đợi xong hoặc bấm Dừng.');
+  $('projectsDlg').classList.add('hidden');
+  hideEmpty();
+  runJob('run', '/api/run', { mode: 'onboard', message: note || '' });
+}
+$('obRun').onclick = () => runOnboard($('obNote').value.trim());
 document.addEventListener('click', async e => {
   const u = e.target.closest('.prj-use');
   if (u) {
@@ -1532,6 +1566,7 @@ $('btnMenu').onclick = () => { $('sidebar').classList.toggle('hidden'); $('sideb
     const info = await (await fetch('/api/info')).json();
     st.workspace = info.workspace;
     st.projectName = info.project?.name || '';
+    st.overview = info.overview || [];
     // Mỗi dự án có lịch sử riêng: vừa đổi dự án → không dùng cuộc trò chuyện (và session Trợ lý) của dự án cũ,
     // mở cuộc gần nhất của dự án này (nếu có)
     const pid = info.project?.id || 'default', lastPid = localStorage.getItem('chatProject');
@@ -1557,6 +1592,11 @@ $('btnMenu').onclick = () => { $('sidebar').classList.toggle('hidden'); $('sideb
       if (info.busy && info.jobId !== st.jobId) addNotice('⏳ Đội agent đang làm một việc bắt đầu từ trước (hoặc ở tab khác). Đang hiển thị tiến độ, bấm <b>Dừng</b> nếu muốn dừng.', 'ok');
       else if (info.busy) addActivity(info.busyKind === 'doctor' ? 'doctor' : 'leader', '🔄 Đã kết nối lại, hiển thị tiếp tiến độ…');
       runJob(info.busyKind === 'doctor' ? 'doctor' : 'run', attachUrl(), null);
+    }
+    // Vừa thêm dự án có sẵn code (đã tích "phân tích") → tự chạy Leader + BA
+    if (sessionStorage.getItem('aidtOnboard')) {
+      sessionStorage.removeItem('aidtOnboard');
+      if (!info.busy && info.hasToken) { runOnboard(''); return; }
     }
     if (!info.busy) {
       const p = await (await fetch('/api/pipeline/latest', { cache: 'no-store' })).json().catch(() => ({}));

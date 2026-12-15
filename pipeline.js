@@ -19,7 +19,11 @@ const profiles = require('./profile');
 
 const STAGES = ['ba', 'design', 'build', 'integrate', 'test', 'fixloop', 'deploy', 'summary'];
 // Luồng sửa lỗi (người dùng báo lỗi / fix bug): Tester tái hiện → [Leader triage → Dev fix → Tester retest] → Leader tổng kết
-const FLOWS = { feature: STAGES, bugfix: ['report', 'fixloop', 'summary'] };
+// Luồng nhận dự án có sẵn (thêm dự án đã có code): Leader đọc cấu trúc code → BA viết spec tổng quan của cả dự án (docs/overview/)
+const FLOWS = { feature: STAGES, bugfix: ['report', 'fixloop', 'summary'], onboard: ['scan', 'overview'] };
+// Tài liệu tổng quan dự án (dùng chung mọi tính năng), tính từ thư mục gốc dự án
+const OVERVIEW_DIR = 'docs/overview';
+const OVERVIEW_FILES = { structure: `${OVERVIEW_DIR}/code-structure.md`, spec: `${OVERVIEW_DIR}/spec-overview.md` };
 const stagesOf = st => FLOWS[st.flow] || STAGES;
 const LABEL = { ba: 'BA', leader: 'Leader', backend: 'Backend', frontend: 'Frontend', tester: 'Tester', devops: 'DevOps' };
 const OPEN = new Set(['open', 'reopened']);
@@ -143,7 +147,7 @@ module.exports = function createPipeline({
 
   function create(task, user, flow = 'feature') {
     if (!FLOWS[flow]) flow = 'feature';
-    const name = flow === 'bugfix' ? `sua loi ${task}` : task;
+    const name = flow === 'bugfix' ? `sua loi ${task}` : flow === 'onboard' ? 'phan tich du an' : task;
     let slug = slugify(name);
     for (let i = 2; fs.existsSync(dirOf(slug)); i++) slug = `${slugify(name)}-${i}`;
     fs.mkdirSync(dirOf(slug), { recursive: true });
@@ -314,8 +318,9 @@ module.exports = function createPipeline({
       if (!name.endsWith('.json') && fs.statSync(p).size < MIN_DOC_BYTES) problems.push(`File \`${name}\` gần như trống (dưới ${MIN_DOC_BYTES} byte)`);
     }
     for (const f of opts.fresh || []) {
-      const p = path.join(dirOf(st.slug), f);
-      if (!fs.existsSync(p) || fs.statSync(p).mtimeMs < startedAt - 1000) problems.push(`Chưa cập nhật \`${f}\` trong bước này`);
+      const p = f.startsWith('@/') ? path.join(workspace, f.slice(2)) : path.join(dirOf(st.slug), f);
+      const name = f.startsWith('@/') ? f.slice(2) : f;
+      if (!fs.existsSync(p) || fs.statSync(p).mtimeMs < startedAt - 1000) problems.push(`Chưa cập nhật \`${name}\` trong bước này`);
     }
     if (opts.profile) {
       const pr = profiles.read(workspace);
@@ -359,6 +364,13 @@ module.exports = function createPipeline({
   }
 
   // ---------- chạy một bước cho một thành viên ----------
+  // Đã có tài liệu tổng quan (luồng onboard) → nhắc mọi agent đọc trước, đỡ phải đọc lại toàn bộ code
+  function overviewHint(st) {
+    if (st.flow === 'onboard') return '';
+    const have = Object.values(OVERVIEW_FILES).filter(f => fs.existsSync(path.join(workspace, f)));
+    return have.length ? `# TÀI LIỆU TỔNG QUAN DỰ ÁN\nDự án đã có tài liệu tổng quan: ${have.map(f => `\`${f}\``).join(', ')}. Đọc trước (theo đoạn/Grep nếu dài) để nắm nghiệp vụ và cấu trúc code, rồi chỉ đọc phần code liên quan đến nhiệm vụ. Thay đổi của bạn làm tài liệu này sai (thêm module/thư mục, đổi luồng nghiệp vụ) thì cập nhật đoạn tương ứng.\n` : '';
+  }
+
   function buildPrompt(st, agent, key, body) {
     const dir = relDir(st.slug);
     const first = !st.sessions[agent];
@@ -371,6 +383,7 @@ module.exports = function createPipeline({
       '',
       profiles.promptBlock(prof(), agent),
       '',
+      overviewHint(st),
       st.resumed ? '\n(TIẾP TỤC) Lần trước bước này bị gián đoạn. Kiểm tra những gì đã có rồi làm nốt, không làm lại từ đầu.\n' : '',
       st.reviewNote?.[key] ? `\n# GÓP Ý CỦA NGƯỜI DUYỆT (ưu tiên cao nhất)\nNgười dùng đã xem kết quả bước này và yêu cầu sửa lại theo góp ý dưới đây. Cập nhật tài liệu đã có theo góp ý, giữ nguyên phần đúng, rồi rà lại cho nhất quán:\n${st.reviewNote[key]}\n` : '',
       body,
@@ -448,7 +461,36 @@ module.exports = function createPipeline({
   const BUG_HOW = (dir, who) => `Mỗi lỗi là một file mới \`${dir}/bugs/BUG-xxx.json\` (số tiếp theo sau các file đã có) đúng mẫu trong CLAUDE.md, \`"status": "open"\`, \`"reporter": "${who}"\`.`;
 
   // ---------- các bước ----------
+  // Chạy lại (phân tích lại): tài liệu cũ đã có → cập nhật cho khớp code hiện tại, giữ phần còn đúng
+  const again = f => (fs.existsSync(path.join(workspace, f)) ? `\n(PHÂN TÍCH LẠI) \`${f}\` đã có từ lần trước: đọc nó, đối chiếu với code hiện tại rồi CẬP NHẬT (giữ phần còn đúng, sửa phần đã thay đổi, ghi ngày cập nhật ở đầu file), không viết lại từ đầu.` : '');
+
   const STEP = {
+    // ---------- luồng nhận dự án có sẵn ----------
+    // Leader: đọc cấu trúc code → docs/overview/code-structure.md (+ tạo hồ sơ dự án nếu chưa có)
+    async scan(ctx, st) {
+      const pr = profiles.read(workspace);
+      const needProfile = !pr.exists || pr.error;
+      const profileTask = needProfile
+        ? `\n\n4. DỰ ÁN CHƯA CÓ HỒ SƠ (.aidt/project.json${pr.error ? `, file hiện tại lỗi: ${pr.error}` : ''}). Dựa trên code thật, tạo \`.aidt/project.json\`:\n` +
+          '```json\n{ "type": "fullstack | api-only | frontend-only | bot | mobile | library",\n  "parts": { "backend": "<thư mục thật, vd backend | apps/api | . | null nếu không có>", "frontend": "<thư mục thật, vd frontend | web | mobile | null>" },\n  "tester": "web | api | mobile | cli", "deploy": true, "db": "mysql | postgres | sqlite | none",\n  "stack": "<vd Laravel 11 + Vue 3>", "notes": "<điều đặc biệt: các phần khác chưa khai báo được ở parts, cách chạy, ...>" }\n```\n' +
+          `Ý nghĩa loại: ${Object.entries(profiles.TYPES).map(([k, v]) => `${k} = ${v.label}`).join('; ')}. Chỉ ghi các trường khác mặc định của loại đã chọn.`
+        : `\n\n4. Đối chiếu HỒ SƠ DỰ ÁN ở trên với code thật. Nếu sai (thư mục, stack, DB) thì KHÔNG tự sửa .aidt/project.json, chỉ ghi vào mục "Đề xuất sửa hồ sơ dự án" của code-structure.md.`;
+      await runStage(ctx, st, 'leader', 'scan', 'Đọc cấu trúc code → docs/overview/code-structure.md',
+        `ĐÂY LÀ LUỒNG NHẬN DỰ ÁN CÓ SẴN: người dùng vừa thêm một dự án đã có code vào công cụ. KHÔNG sửa code, chỉ đọc và viết tài liệu. BA sẽ dựa vào tài liệu của bạn để viết spec tổng quan, nên viết rõ để BA không phải đọc lại toàn bộ code.\n` +
+        `1. Khảo sát có hệ thống, tiết kiệm token: liệt kê cây thư mục (bỏ node_modules, vendor, dist, build, .git, .aidt*), đọc README, file cấu hình/phụ thuộc (package.json, composer.json, requirements.txt, go.mod, pom.xml, Dockerfile, docker-compose.yml, .env.example...), entry point, router/khai báo route, model/migration/schema. File lớn thì Grep/đọc theo đoạn.\n` +
+        `2. Dùng skill \`mermaid-diagrams\` để viết \`${OVERVIEW_FILES.structure}\` gồm: Tổng quan (dự án gồm những phần/ứng dụng nào, mỗi phần ở thư mục nào, stack + phiên bản) · Sơ đồ kiến trúc (mermaid: các phần, DB, dịch vụ ngoài, hướng gọi) · Cây thư mục chính có chú thích · Từng phần: entry point, module/thư mục chính và trách nhiệm, danh sách route/API/màn hình (bảng: đường dẫn → file xử lý), cấu hình & biến môi trường (chỉ TÊN biến, không chép giá trị bí mật) · Dữ liệu: DB, bảng/model chính và quan hệ (mermaid ERD nếu xác định được) · Cách cài đặt, chạy, test, build (lệnh thật lấy từ code; chưa chắc thì ghi "cần kiểm tra") · Quy ước code (đặt tên, cấu trúc lớp, cách xử lý lỗi, test) để dev mới làm theo · Nợ kỹ thuật / rủi ro / điểm chưa rõ.\n` +
+        `3. Ghi rõ mức chắc chắn: điều đọc được từ code thì ghi đường dẫn file làm bằng chứng; điều suy đoán thì ghi "(suy đoán)".` + profileTask + again(OVERVIEW_FILES.structure),
+        needProfile ? [`@/${OVERVIEW_FILES.structure}`, '@/.aidt/project.json'] : [`@/${OVERVIEW_FILES.structure}`], { profile: needProfile, fresh: [`@/${OVERVIEW_FILES.structure}`] });
+    },
+    // BA: đọc tài liệu có sẵn + code-structure.md + code → docs/overview/spec-overview.md (spec tổng quan cả dự án, suy ngược từ code)
+    async overview(ctx, st) {
+      await runStage(ctx, st, 'ba', 'overview', 'Viết spec tổng quan dự án → docs/overview/spec-overview.md',
+        `ĐÂY LÀ LUỒNG NHẬN DỰ ÁN CÓ SẴN. KHÔNG sửa code. Viết SPEC TỔNG QUAN của cả dự án (suy ngược từ code và tài liệu có sẵn) để người dùng và đội agent nắm dự án đang làm được gì, làm nền cho các tính năng sau.\n` +
+        `1. Đọc \`${OVERVIEW_FILES.structure}\` (Leader vừa viết) trước. Đọc tài liệu có sẵn của dự án: README, thư mục docs/ (trừ docs/features/ và ${OVERVIEW_DIR}/ của công cụ), CLAUDE.project.md, file .md/.pdf mô tả nghiệp vụ nếu có. Sau đó đọc code theo route/màn hình/model để hiểu hành vi thật (Grep, đọc theo đoạn).\n` +
+        `2. Dùng skill \`mermaid-diagrams\` để viết \`${OVERVIEW_FILES.spec}\` gồm: Mục đích & phạm vi sản phẩm · Đối tượng người dùng / vai trò & quyền · Danh sách chức năng (bảng: mã F-xx, chức năng, vai trò dùng, màn hình/API liên quan, trạng thái: có đủ / làm dở / chỉ có khung) · Mô tả từng nhóm chức năng: luồng chính, quy tắc nghiệp vụ, kiểm tra dữ liệu, thông báo lỗi đọc được từ code · Màn hình & điều hướng (mermaid) · Luồng nghiệp vụ chính (mermaid flowchart/sequence) · Dữ liệu nghiệp vụ & vòng đời trạng thái (mermaid stateDiagram nếu có trạng thái) · Tích hợp bên ngoài (thanh toán, email, API bên thứ ba...) · Yêu cầu phi chức năng thấy được (đa ngôn ngữ, phân quyền, bảo mật, hiệu năng) · Câu hỏi mở / điểm chưa rõ cần người dùng xác nhận.\n` +
+        `3. Mỗi chức năng ghi bằng chứng (file/route). Điều suy đoán ghi "(suy đoán)", không bịa chức năng không có trong code. Viết bằng tiếng Việt, dễ hiểu cho người không đọc code.` + again(OVERVIEW_FILES.spec),
+        [`@/${OVERVIEW_FILES.spec}`], { fresh: [`@/${OVERVIEW_FILES.spec}`] });
+    },
     // Luồng sửa lỗi: Tester tái hiện lỗi người dùng báo (kèm ảnh nếu có) → mỗi lỗi một file bug → vòng sửa lỗi
     async report(ctx, st) {
       const dir = relDir(st.slug);
@@ -721,5 +763,5 @@ module.exports = function createPipeline({
     ctx.send({ type: 'docker_changed' });
   }
 
-  return { create, load, latest, list, execute, parseBugs, runDevops, STAGES, FLOWS, workspace };
+  return { create, load, latest, list, execute, parseBugs, runDevops, STAGES, FLOWS, OVERVIEW_FILES, workspace };
 };

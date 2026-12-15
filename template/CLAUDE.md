@@ -43,6 +43,8 @@ BA: spec.md, spec-diagram.md
 | impact-round-N-backend.md / impact-round-N-frontend.md | Backend / Frontend (skill impact-analysis) | Tester, Leader |
 | `docs/lessons/BE-xxx.json`, `FE-xxx.json` (thư mục gốc, dùng chung mọi tính năng) | Backend / Frontend: **bài học** sau khi sửa bug (xem `docs/lessons/HUONG-DAN.md`) | Backend, Frontend, Leader |
 | `docs/lessons/lessons.md`, `HUONG-DAN.md` | Công cụ tự sinh (**không sửa**) | Tất cả |
+| `docs/overview/code-structure.md` (thư mục gốc, dùng chung) | Leader: cấu trúc code, kiến trúc, cách chạy/test (luồng phân tích dự án có sẵn) | Tất cả: **đọc trước** khi tìm hiểu code |
+| `docs/overview/spec-overview.md` (thư mục gốc, dùng chung) | BA: spec tổng quan cả dự án (chức năng, nghiệp vụ, câu hỏi mở) | Tất cả: **đọc trước** khi phân tích/thiết kế; thay đổi làm tài liệu sai thì cập nhật đoạn tương ứng |
 | deploy-report.md | DevOps (Docker: đã làm gì, kết quả chạy thử, URL) | Leader, người dùng |
 | summary.md | Leader | Người dùng |
 | pipeline.json | Công cụ: **không sửa** | |

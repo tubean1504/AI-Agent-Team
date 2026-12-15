@@ -106,6 +106,15 @@ Mỗi thành viên chạy trong **một session Claude riêng**. Họ không nó
 - Dự án chưa có hồ sơ: **BA tự đề xuất** `.aidt/project.json` ở lượt đầu; bạn xem và duyệt cùng spec ở điểm dừng duyệt.
 - Dự án có sẵn `CLAUDE.md` riêng: bản gốc được giữ ở `CLAUDE.project.md`, agent đọc và ưu tiên quy tắc riêng đó.
 
+## 🔍 Nhận dự án có sẵn: Leader + BA phân tích
+
+Khi **thêm dự án đã có code** (tích ô "🔍 Thư mục đã có code" và "Chọn dự án này ngay"), sau khi tải lại trang công cụ tự chạy luồng phân tích, **không sửa code**:
+
+1. **Leader** đọc cấu trúc code → `docs/overview/code-structure.md`: các phần của dự án, sơ đồ kiến trúc, cây thư mục, route/API/màn hình, DB, cách chạy/test, quy ước code, nợ kỹ thuật. Chưa có hồ sơ dự án thì tạo `.aidt/project.json` theo code thật.
+2. **BA** đọc tài liệu có sẵn (README, docs/...) + code → `docs/overview/spec-overview.md`: mục đích, vai trò người dùng, danh sách chức năng (có bằng chứng file/route), luồng nghiệp vụ, màn hình, dữ liệu, tích hợp, **câu hỏi mở**.
+
+Các tính năng / sửa lỗi sau đó: mọi agent được nhắc đọc 2 file này trước nên nắm dự án nhanh và ít tốn token hơn. Code đổi nhiều thì vào **📂 Dự án → 🔍 Phân tích dự án** để chạy lại (tài liệu cũ được cập nhật, không viết lại từ đầu).
+
 ## 📎 Gửi kèm ảnh chụp màn hình / PDF
 - Trong ô nhập: bấm **📎**, hoặc **dán** ảnh vừa chụp (Windows: `Win + Shift + S` rồi `Ctrl + V`; macOS: `Cmd + Ctrl + Shift + 4` rồi `Cmd + V`), hoặc **kéo thả** tệp vào khung nhập.
 - Nhận ảnh PNG, JPG, GIF, WebP và PDF; tối đa 10 MB mỗi tệp, 8 tệp mỗi tin nhắn. Bấm ✕ trên ảnh để bỏ trước khi gửi.

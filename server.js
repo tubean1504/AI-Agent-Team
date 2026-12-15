@@ -99,6 +99,11 @@ function adoptProject(dir, type) {
   if (fs.existsSync(md) && !fs.existsSync(keep) && !fs.existsSync(path.join(dir, '.claude', '.template-manifest.json'))
     && !fs.readFileSync(md, 'utf8').includes('Quy tắc chung của AI Dev Team')) fs.copyFileSync(md, keep);
 }
+// Thư mục đã có code/tài liệu của người dùng chưa (bỏ qua những thứ công cụ tự tạo) → giao diện đề nghị BA + Leader phân tích
+const TOOL_MADE = new Set(['.git', '.aidt', '.aidt-git', '.claude', 'CLAUDE.md', 'CLAUDE.project.md', 'docs', 'node_modules', '.DS_Store', 'Thumbs.db']);
+function hasExistingCode(dir) {
+  try { return fs.readdirSync(dir).some(n => !TOOL_MADE.has(n)); } catch { return false; }
+}
 const RESTART_CODE = 42;
 const UNDER_LAUNCHER = process.env.AIDT_LAUNCHER === '1';
 const AUTO_FIX = (process.env.AUTO_FIX || 'on').toLowerCase() !== 'off';
@@ -536,7 +541,8 @@ function attachJob(req, res, url) {
 
 // ---------- đội agent ----------
 function runTeam(res, body, user) {
-  let mode = ['feature', 'resume', 'docker'].includes(body.mode) ? body.mode : 'chat';
+  // onboard = nhận dự án có sẵn: Leader đọc cấu trúc code, BA viết spec tổng quan (docs/overview/)
+  let mode = ['feature', 'resume', 'docker', 'onboard'].includes(body.mode) ? body.mode : 'chat';
   let message = String(body.message || '').trim();
   // Phân loại trước khi chạy cả đội: câu hỏi / việc vận hành / sửa nhỏ → Trợ lý, đỡ tốn 8 bước quy trình.
   // "/team ..." hoặc body.force = ép chạy cả đội.
@@ -554,7 +560,7 @@ function runTeam(res, body, user) {
   // Ảnh/PDF đính kèm (đã tải lên qua /api/uploads): thêm danh sách đường dẫn vào cuối yêu cầu để agent mở bằng Read
   const att = ['feature', 'chat', 'bugfix'].includes(mode) ? uploads.promptBlock(WORKSPACE, body.attachments) : { files: [], text: '' };
   if (!message && att.files.length) message = 'Xem tệp đính kèm.';
-  if (!['resume', 'docker'].includes(mode) && !message) return json(res, 400, { error: 'Bạn chưa nhập yêu cầu.' });
+  if (!['resume', 'docker', 'onboard'].includes(mode) && !message) return json(res, 400, { error: 'Bạn chưa nhập yêu cầu.' });
   message += att.text;
   if (current) return json(res, 409, { error: 'Đang có việc chạy. Hãy đợi xong hoặc bấm Dừng.' });
   if (!tokens.hasAny()) {
@@ -563,7 +569,7 @@ function runTeam(res, body, user) {
   ensureWorkspace();
   writePermissions(WORKSPACE);
 
-  if (mode === 'feature' || mode === 'resume' || mode === 'bugfix') {
+  if (mode === 'feature' || mode === 'resume' || mode === 'bugfix' || mode === 'onboard') {
     let st;
     if (mode === 'resume') {
       st = pipeline.load(body.slug);
@@ -573,7 +579,9 @@ function runTeam(res, body, user) {
       // Đang chờ duyệt: có góp ý → làm lại bước đó theo góp ý; không có → coi như duyệt
       if (st.awaitingReview && String(body.revise || '').trim()) st.reviseNote = String(body.revise).trim().slice(0, 4000);
     } else {
-      st = pipeline.create(message, user, mode === 'bugfix' ? 'bugfix' : 'feature');
+      st = mode === 'onboard'
+        ? pipeline.create(`Phân tích dự án có sẵn: đọc cấu trúc code và viết spec tổng quan (${pipeline.OVERVIEW_FILES.structure}, ${pipeline.OVERVIEW_FILES.spec})${message ? `\nGhi chú của người dùng: ${message}` : ''}`, user, 'onboard')
+        : pipeline.create(message, user, mode === 'bugfix' ? 'bugfix' : 'feature');
     }
     return startJob(res, { kind: 'run', user, run: ctx => {
       if (routed) ctx.send({ type: 'routed', kind: routed.kind, reason: routed.reason, message: routed.message });
@@ -875,6 +883,8 @@ const server = http.createServer(async (req, res) => {
         busy: Boolean(current), busyKind: current?.kind || null, jobId: current?.id || null,
         lastJob: lastJob ? { id: lastJob.id, lines: lastJob.lines.length } : null,
         autoFix: AUTO_FIX, launcher: UNDER_LAUNCHER, permission: PERMISSION_LEVEL,
+        // Tài liệu tổng quan (luồng nhận dự án có sẵn) đã có chưa
+        overview: Object.values(pipeline.OVERVIEW_FILES).filter(f => fs.existsSync(path.join(WORKSPACE, f))),
       });
     }
     if (req.method === 'POST' && url.pathname === '/api/run') return runTeam(res, await readBody(req), user);
@@ -926,9 +936,10 @@ const server = http.createServer(async (req, res) => {
         if (user.role !== 'superadmin') return json(res, 403, { error: 'Chỉ Super Admin mới thêm/xoá được dự án.' });
         if (url.pathname === '/api/projects') {
           const p = projects.add({ name: body.name, path: body.path });
+          const hasCode = hasExistingCode(p.path);
           adoptProject(p.path, body.type);
           if (body.select) { projects.select(p.id); useWorkspace(p.path); }
-          return json(res, 200, { ok: true, project: p, projects: projects.list() });
+          return json(res, 200, { ok: true, project: p, hasCode, projects: projects.list() });
         }
         const wasCurrent = projects.current().id === body.id;
         projects.remove(body.id);
