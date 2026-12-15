@@ -294,7 +294,7 @@
       </section>
       <section class="border-t pt-6">
         <h4 class="font-semibold mb-1">Phân tích dự án đang chọn</h4>
-        <p class="text-xs text-slate-500 mb-3"><b>Leader</b> đọc cấu trúc code → <code>docs/overview/code-structure.md</code>, rồi <b>BA</b> đọc tài liệu có sẵn + code → spec tổng quan <code>docs/overview/spec-overview.md</code>.
+        <p class="text-xs text-slate-500 mb-3"><b>Leader</b> đọc cấu trúc code → <code>overview/code-structure.md</code>, rồi <b>BA</b> đọc tài liệu có sẵn + code → spec tổng quan <code>overview/spec-overview.md</code> (trong thư mục tài liệu ngoài dự án).
           Dùng khi vừa thêm dự án có sẵn, hoặc code đã đổi nhiều (chạy lại sẽ cập nhật tài liệu cũ). Không sửa code.</p>
         <div class="flex flex-wrap items-center gap-3">
           <input id="obNote" class="flex-1 min-w-[14rem] h-11 rounded-xl border border-slate-300 px-3 text-sm" placeholder="Ghi chú (không bắt buộc): vd chỉ tập trung phần admin" />
@@ -336,12 +336,12 @@
             <select id="prjTypeNew" class="w-full h-11 rounded-xl border border-slate-300 px-3"><option value="">Để BA tự đề xuất</option></select></div>
           <div class="sm:col-span-2"><label class="block text-sm font-medium mb-1" for="prjPath">Thư mục trên máy (đường dẫn tuyệt đối, chưa có sẽ được tạo)</label>
             <input id="prjPath" class="w-full h-11 rounded-xl border border-slate-300 px-3 font-mono" placeholder="D:\Projects\shop  hoặc  /home/ban/projects/shop" /></div>
-          <p class="sm:col-span-2 text-xs text-slate-500">Dự án có sẵn code: công cụ thêm <code>.claude/</code>, <code>CLAUDE.md</code>, <code>docs/</code>, <code>.aidt/</code> vào thư mục.
+          <p class="sm:col-span-2 text-xs text-slate-500">Tài liệu của đội (spec, thiết kế, bug, bài học, tổng quan) lưu <b>ngoài dự án</b> ở <code>project-docs/</code> của công cụ, không bị commit vào git dự án. Dự án có sẵn code: công cụ thêm <code>.claude/</code>, <code>CLAUDE.md</code>, <code>.aidt/</code> (tự bỏ qua trong git của dự án qua <code>.git/info/exclude</code>) vào thư mục.
             Nếu dự án đã có <code>CLAUDE.md</code> riêng, bản gốc được giữ ở <code>CLAUDE.project.md</code> và agent vẫn tuân thủ.</p>
           <label class="sm:col-span-2 flex items-center gap-2 text-sm"><input id="prjSelectNew" type="checkbox" class="w-4 h-4" checked /> Chọn dự án này ngay</label>
           <label class="sm:col-span-2 flex items-start gap-2 text-sm"><input id="prjOnboardNew" type="checkbox" class="w-4 h-4 mt-0.5" checked />
             <span>🔍 Thư mục đã có code: cho <b>Leader</b> đọc cấu trúc code và <b>BA</b> viết spec tổng quan dự án ngay sau khi thêm
-              <span class="block text-xs text-slate-500">Kết quả ở <code>docs/overview/code-structure.md</code> và <code>docs/overview/spec-overview.md</code>; các tính năng sau đọc tài liệu này trước nên nhanh và ít tốn token hơn. Không sửa code của bạn.</span></span></label>
+              <span class="block text-xs text-slate-500">Kết quả ở <code>overview/code-structure.md</code> và <code>overview/spec-overview.md</code> trong thư mục tài liệu ngoài dự án; các tính năng sau đọc tài liệu này trước nên nhanh và ít tốn token hơn. Không sửa code của bạn.</span></span></label>
           <div class="sm:col-span-2"><button id="prjAdd" class="h-11 px-5 rounded-xl bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50">+ Thêm dự án</button></div>
         </form>
       </section>
@@ -694,7 +694,7 @@ function handle(ev) {
       if (!ev.resumed) { st.steps = {}; st.stageTitle = {}; }
       renderPipeline();
       addNotice(ev.flow === 'onboard'
-        ? `${ev.resumed ? '▶ Tiếp tục' : '🔍 Bắt đầu'} <b>phân tích dự án có sẵn</b>: Leader đọc cấu trúc code → BA đọc tài liệu + code và viết spec tổng quan. Không sửa code. Tài liệu ở <code>docs/overview/</code>`
+        ? `${ev.resumed ? '▶ Tiếp tục' : '🔍 Bắt đầu'} <b>phân tích dự án có sẵn</b>: Leader đọc cấu trúc code → BA đọc tài liệu + code và viết spec tổng quan. Không sửa code. Tài liệu ở <code>@docs/overview/</code> (ngoài dự án)`
         : ev.flow === 'bugfix'
         ? `${ev.resumed ? '▶ Tiếp tục' : '🐞 Bắt đầu'} <b>luồng sửa lỗi</b>: Tester tái hiện lỗi → Leader tìm nguyên nhân, giao việc → Backend/Frontend sửa + đánh giá ảnh hưởng → Tester kiểm lại (lặp đến khi hết bug) → Leader tổng kết. Tài liệu ở <code>${esc(ev.dir)}/</code>`
         : `${ev.resumed ? '▶ Tiếp tục' : '🚀 Bắt đầu'} quy trình. Mỗi thành viên làm trong <b>session riêng</b> và bàn giao bằng tài liệu ở <code>${esc(ev.dir)}/</code>`, 'ok');
@@ -728,10 +728,10 @@ function handle(ev) {
       st.pipelineActive = false;
       if (ev.status === 'done' && st.flow === 'onboard') {
         st.lastSlug = null;
-        st.overview = ['docs/overview/code-structure.md', 'docs/overview/spec-overview.md'];
+        st.overview = ['@docs/overview/code-structure.md', '@docs/overview/spec-overview.md'];
         addNotice(`✅ <b>Đã phân tích xong dự án.</b> Xem
-          <button class="file underline font-medium" data-p="docs/overview/spec-overview.md">spec-overview.md</button> (nghiệp vụ, chức năng, câu hỏi mở) và
-          <button class="file underline font-medium" data-p="docs/overview/code-structure.md">code-structure.md</button> (cấu trúc code, cách chạy).
+          <button class="file underline font-medium" data-p="@docs/overview/spec-overview.md">spec-overview.md</button> (nghiệp vụ, chức năng, câu hỏi mở) và
+          <button class="file underline font-medium" data-p="@docs/overview/code-structure.md">code-structure.md</button> (cấu trúc code, cách chạy).
           Có chỗ sai thì nhắn để sửa; xong thì nhắn yêu cầu tính năng mới như bình thường.`);
       } else if (ev.status === 'done') {
         const b = ev.bugs || {};
@@ -1017,7 +1017,7 @@ async function loadTree() {
     $('tree').innerHTML = files.length ? files.map(f => {
       const pad = `style="padding-left:${f.depth * 14 + 4}px"`;
       return f.type === 'dir'
-        ? `<div class="py-0.5 text-slate-500" ${pad}>📁 ${esc(f.path.split('/').pop())}</div>`
+        ? `<div class="py-0.5 ${f.label ? 'font-medium text-indigo-700' : 'text-slate-500'}" ${pad}>${f.label ? esc(f.label) : '📁 ' + esc(f.path.split('/').pop())}</div>`
         : `<button class="file block w-full text-left py-0.5 rounded hover:bg-slate-100 truncate" ${pad} data-p="${esc(f.path)}">📄 ${esc(f.path.split('/').pop())}</button>`;
     }).join('') : '<p class="text-slate-400">Chưa có file nào.</p>';
   } catch { $('tree').innerHTML = '<p class="text-rose-600">Không tải được danh sách file.</p>'; }
@@ -1567,6 +1567,14 @@ $('btnMenu').onclick = () => { $('sidebar').classList.toggle('hidden'); $('sideb
     st.workspace = info.workspace;
     st.projectName = info.project?.name || '';
     st.overview = info.overview || [];
+    // File cấu hình agent mà git của dự án đã theo dõi từ trước (exclude không có tác dụng): báo một lần cho mỗi dự án
+    const gw = (info.gitWarnings || []).join(', ');
+    if (gw && localStorage.getItem('gitWarn:' + (info.project?.id || '')) !== gw) {
+      localStorage.setItem('gitWarn:' + (info.project?.id || ''), gw);
+      hideEmpty();
+      addNotice(`⚠️ Git của dự án đang theo dõi <code>${esc(gw)}</code> (đã commit từ trước), nên thay đổi của công cụ ở các file này vẫn có thể bị commit.
+        Các file cấu hình agent khác đã được tự bỏ qua (chỉ trên máy này). Nếu muốn git ngừng theo dõi, chạy trong thư mục dự án: <code>git rm -r --cached ${esc(gw.split(', ').join(' '))}</code> rồi commit (nhớ báo team, vì file sẽ bị xoá khỏi repo).`, 'error');
+    }
     // Mỗi dự án có lịch sử riêng: vừa đổi dự án → không dùng cuộc trò chuyện (và session Trợ lý) của dự án cũ,
     // mở cuộc gần nhất của dự án này (nếu có)
     const pid = info.project?.id || 'default', lastPid = localStorage.getItem('chatProject');

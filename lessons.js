@@ -20,9 +20,11 @@ const arr = v => (Array.isArray(v) ? v.map(String).filter(Boolean) : v ? [String
 const GUIDE_SRC = path.join(__dirname, 'lessons-guide.md');
 const GUIDE = 'HUONG-DAN.md';
 
-module.exports = function lessonsOf(workspace) {
-  const dir = path.join(workspace, 'docs', 'lessons');
-  const rel = `docs/lessons`;
+// docsDir: thư mục tài liệu của đội (ngoài dự án). Không truyền → <WORKSPACE>/docs như bản cũ.
+// rel = đường dẫn ghi trong thông báo/prompt cho agent (tuyệt đối khi tài liệu nằm ngoài dự án).
+module.exports = function lessonsOf(workspace, docsDir = null) {
+  const dir = docsDir ? path.join(docsDir, 'lessons') : path.join(workspace, 'docs', 'lessons');
+  const rel = docsDir ? dir.replace(/\\/g, '/') : `docs/lessons`;
   const guide = `${rel}/${GUIDE}`;
 
   // Đặt/cập nhật hướng dẫn cho agent ở docs/lessons/HUONG-DAN.md (bản gốc: lessons-guide.md của công cụ)
@@ -146,7 +148,7 @@ module.exports = function lessonsOf(workspace) {
 
   // Lỗi định dạng ở file bài học của agent này (hoặc file không rõ chủ) — kiểm tra một lần mỗi bước
   function formatProblems(agent) {
-    return read().problems.filter(p => p.startsWith(`${rel}/${OWNERS[agent]}-`) || !/^docs\/lessons\/(BE|FE)-/.test(p))
+    return read().problems.filter(p => p.startsWith(`${rel}/${OWNERS[agent]}-`) || !(p.startsWith(`${rel}/BE-`) || p.startsWith(`${rel}/FE-`)))
       .map(p => `Bài học sai định dạng: ${p}`);
   }
 

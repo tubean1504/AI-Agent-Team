@@ -5,6 +5,11 @@ Dự án này được làm bởi một đội agent. **Mỗi thành viên chạ
 Các thành viên **không nói chuyện trực tiếp với nhau**, mà chỉ giao tiếp qua **tài liệu** trong
 `docs/features/<slug>/`. Công cụ điều phối sẽ giao từng bước cho đúng người.
 
+> **Tài liệu của đội nằm NGOÀI thư mục dự án** (để không bị commit vào git của dự án). Đường dẫn tuyệt đối được ghi trong
+> nhiệm vụ mỗi bước ("Thư mục tài liệu: ..."). Trong file này và trong vai trò, `docs/features/...`, `docs/lessons/...`,
+> `docs/overview/...` đều hiểu là thư mục tài liệu đó. **Không** tạo các thư mục này trong dự án; code, test code, cấu hình
+> vẫn nằm trong dự án như bình thường.
+
 **Hồ sơ dự án** `.aidt/project.json` (loại dự án, thư mục từng phần, cách kiểm thử, Docker/DB) được ghi ở đầu mỗi nhiệm vụ
 trong mục "HỒ SƠ DỰ ÁN": làm đúng theo đó (vd dự án `api-only` thì không có frontend, `mobile` thì "frontend" là app mobile).
 Nếu dự án có **`CLAUDE.project.md`** (quy tắc riêng của dự án, công cụ chép từ CLAUDE.md gốc của dự án) thì đọc và tuân thủ:
@@ -86,8 +91,8 @@ Tên file trùng id: `bugs/BUG-001.json`, `bugs/BUG-002.json`... Nội dung (UTF
 backend/    ← API (mặc định Node.js + Express + MySQL 8, trừ khi task/thiết kế yêu cầu khác)
 frontend/   ← UI (mặc định React + Vite + Tailwind CSS)
 docker-compose.yml, DEPLOY.md   ← DevOps dựng: mysql + backend + frontend (nginx)
-docs/       ← tài liệu
 ```
+(Tài liệu của đội không nằm ở đây: xem ghi chú "Tài liệu của đội nằm NGOÀI thư mục dự án" ở đầu file.)
 Mỗi phần có README.md ghi cách cài và chạy (lệnh cụ thể, cổng mặc định).
 
 ## Sẵn sàng để chạy bằng Docker (mọi thành viên tuân thủ)

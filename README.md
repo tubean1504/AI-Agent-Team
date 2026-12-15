@@ -106,12 +106,20 @@ Mỗi thành viên chạy trong **một session Claude riêng**. Họ không nó
 - Dự án chưa có hồ sơ: **BA tự đề xuất** `.aidt/project.json` ở lượt đầu; bạn xem và duyệt cùng spec ở điểm dừng duyệt.
 - Dự án có sẵn `CLAUDE.md` riêng: bản gốc được giữ ở `CLAUDE.project.md`, agent đọc và ưu tiên quy tắc riêng đó.
 
+## 📚 Tài liệu của đội nằm ngoài dự án (không commit nhầm)
+
+- Spec, thiết kế, bug, test, bài học, tổng quan dự án lưu ở **`project-docs/<tên-dự-án>-<id>/`** trong thư mục công cụ (đã git-ignore), không nằm trong dự án: `features/<slug>/`, `lessons/`, `overview/`, `devops.json`, `deploy-report.md`. Đường dẫn lưu cùng dự án trong `projects.json` (`docsPath`, sửa tay được). Dự án mặc định dùng `project-docs/default/`.
+- Trên giao diện, các tài liệu này hiện ở mục **📚 Tài liệu của đội (ngoài dự án)** đầu cây thư mục (đường dẫn `@docs/...`).
+- Dự án cũ: lần chạy đầu sau khi cập nhật, công cụ tự chuyển `docs/features`, `docs/lessons`, `docs/overview`, `docs/devops.json`, `docs/deploy-report.md` ra ngoài. Tài liệu riêng của dự án trong `docs/` giữ nguyên.
+- Checkpoint: tài liệu có kho riêng `project-docs/<dự án>/.aidt-git` (trang Lịch sử làm việc đọc từ đây; lịch sử tài liệu trước khi chuyển vẫn nằm trong kho checkpoint cũ của dự án).
+- Dự án có git: công cụ tự thêm `.claude/`, `.aidt/`, `.aidt-git/`, `CLAUDE.md`, `CLAUDE.project.md`, `.mcp.json` vào **`.git/info/exclude`** (chỉ trên máy này, không sửa `.gitignore`). File nào dự án đã commit từ trước (vd `CLAUDE.md` gốc) thì git vẫn theo dõi: giao diện cảnh báo một lần kèm lệnh `git rm --cached` nếu muốn bỏ theo dõi.
+
 ## 🔍 Nhận dự án có sẵn: Leader + BA phân tích
 
 Khi **thêm dự án đã có code** (tích ô "🔍 Thư mục đã có code" và "Chọn dự án này ngay"), sau khi tải lại trang công cụ tự chạy luồng phân tích, **không sửa code**:
 
 1. **Leader** đọc cấu trúc code → `docs/overview/code-structure.md`: các phần của dự án, sơ đồ kiến trúc, cây thư mục, route/API/màn hình, DB, cách chạy/test, quy ước code, nợ kỹ thuật. Chưa có hồ sơ dự án thì tạo `.aidt/project.json` theo code thật.
-2. **BA** đọc tài liệu có sẵn (README, docs/...) + code → `docs/overview/spec-overview.md`: mục đích, vai trò người dùng, danh sách chức năng (có bằng chứng file/route), luồng nghiệp vụ, màn hình, dữ liệu, tích hợp, **câu hỏi mở**.
+2. **BA** đọc tài liệu có sẵn (README, docs/...) + code → `overview/spec-overview.md`: mục đích, vai trò người dùng, danh sách chức năng (có bằng chứng file/route), luồng nghiệp vụ, màn hình, dữ liệu, tích hợp, **câu hỏi mở**.
 
 Các tính năng / sửa lỗi sau đó: mọi agent được nhắc đọc 2 file này trước nên nắm dự án nhanh và ít tốn token hơn. Code đổi nhiều thì vào **📂 Dự án → 🔍 Phân tích dự án** để chạy lại (tài liệu cũ được cập nhật, không viết lại từ đầu).
 

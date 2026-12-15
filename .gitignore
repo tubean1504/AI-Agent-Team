@@ -6,3 +6,4 @@ workspace/
 .claude/settings.local.json
 chats/
 projects.json
+project-docs/

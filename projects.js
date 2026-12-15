@@ -6,7 +6,12 @@ const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
 
-module.exports = function createProjects({ file, root, defaultPath }) {
+// Tài liệu của đội agent (spec, thiết kế, bug, bài học, tổng quan) nằm NGOÀI dự án để không bị commit vào git dự án:
+// mặc định <công cụ>/project-docs/<tên-dự-án>-<id>/ (đường dẫn lưu cùng dự án trong projects.json, đổi được bằng "docsPath").
+const asciiSlug = t => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D')
+  .toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 30).replace(/-+$/, '') || 'du-an';
+
+module.exports = function createProjects({ file, root, defaultPath, docsRoot = path.join(root, 'project-docs') }) {
   const norm = p => path.resolve(String(p || '').trim());
   const same = (a, b) => (process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b);
   const inside = (child, parent) => same(child, parent) || (process.platform === 'win32' ? child.toLowerCase() : child).startsWith((process.platform === 'win32' ? parent.toLowerCase() : parent) + path.sep);
@@ -19,12 +24,13 @@ module.exports = function createProjects({ file, root, defaultPath }) {
   }
   const save = d => fs.writeFileSync(file, JSON.stringify(d, null, 2));
   const builtin = () => ({ id: 'default', name: 'Mặc định (.env)', path: defaultPath, builtin: true });
+  const docsOf = p => path.resolve(p.docsPath || path.join(docsRoot, p.id === 'default' ? 'default' : `${asciiSlug(p.name)}-${p.id}`));
 
   function list() {
     const d = load();
     const all = [builtin(), ...d.projects];
     const cur = all.find(p => p.id === d.current) ? d.current : 'default';
-    return all.map(p => ({ ...p, current: p.id === cur, exists: fs.existsSync(p.path) }));
+    return all.map(p => ({ ...p, docs: docsOf(p), current: p.id === cur, exists: fs.existsSync(p.path) }));
   }
 
   function current() {
@@ -54,9 +60,10 @@ module.exports = function createProjects({ file, root, defaultPath }) {
     fs.mkdirSync(p, { recursive: true });
     const d = load();
     const proj = { id: crypto.randomBytes(5).toString('hex'), name: n, path: p, createdAt: new Date().toISOString() };
+    proj.docsPath = docsOf(proj);   // cố định đường dẫn tài liệu (đổi tên dự án sau này không làm lạc tài liệu)
     d.projects.push(proj);
     save(d);
-    return proj;
+    return { ...proj, docs: proj.docsPath };
   }
 
   function select(id) {
@@ -79,5 +86,5 @@ module.exports = function createProjects({ file, root, defaultPath }) {
     save(d);
   }
 
-  return { list, current, add, select, remove };
+  return { list, current, add, select, remove, docsOf };
 };

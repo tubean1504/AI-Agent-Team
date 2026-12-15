@@ -43,8 +43,9 @@ function costBySlug(root) {
   return out;
 }
 
-function collect({ workspace, root }) {
-  const dir = path.join(workspace, 'docs', 'features');
+// docsDir: thư mục tài liệu của đội (ngoài dự án, project-docs/<dự án>/); không có → <WORKSPACE>/docs như bản cũ
+function collect({ workspace, root, docsDir = path.join(workspace, 'docs') }) {
+  const dir = path.join(docsDir, 'features');
   const costs = costBySlug(root);
   const rows = [];
   if (!fs.existsSync(dir)) return rows;
@@ -112,8 +113,8 @@ function render(rows, groups, workspace) {
   return L.join('\n') + '\n';
 }
 
-function build({ workspace, root = __dirname, write = true }) {
-  const rows = collect({ workspace, root });
+function build({ workspace, root = __dirname, write = true, docsDir }) {
+  const rows = collect({ workspace, root, docsDir });
   const groups = summarize(rows);
   const markdown = render(rows, groups, workspace);
   const file = path.join(root, 'logs', 'eval-report.md');
@@ -127,7 +128,16 @@ if (require.main === module) {
   const args = process.argv.slice(2);
   const i = args.indexOf('--workspace');
   const workspace = path.resolve(i >= 0 && args[i + 1] ? args[i + 1] : process.env.WORKSPACE || path.join(__dirname, 'workspace'));
-  const r = build({ workspace });
+  // Thư mục tài liệu: --docs <thư mục>, không có thì tra projects.json theo thư mục dự án
+  const j = args.indexOf('--docs');
+  let docsDir = j >= 0 && args[j + 1] ? path.resolve(args[j + 1]) : null;
+  if (!docsDir) {
+    try {
+      const prj = require('./projects')({ file: path.join(__dirname, 'projects.json'), root: __dirname, defaultPath: path.resolve(process.env.WORKSPACE || path.join(__dirname, 'workspace')) });
+      docsDir = prj.list().find(p => path.resolve(p.path).toLowerCase() === workspace.toLowerCase())?.docs || null;
+    } catch {}
+  }
+  const r = build({ workspace, docsDir: docsDir || undefined });
   if (args.includes('--json')) console.log(JSON.stringify({ groups: r.groups, rows: r.rows }, null, 2));
   else { console.log(r.markdown); console.log(`Đã ghi ${r.file}`); }
 }

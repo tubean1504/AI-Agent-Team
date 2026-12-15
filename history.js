@@ -91,25 +91,33 @@ function parseLabel(subject) {
   return { text: s };
 }
 
-module.exports = function createHistory({ workspace, logsDir, pipeline }) {
-  const gitDir = path.join(workspace, '.aidt-git');
-  const featuresDir = path.join(workspace, 'docs', 'features');
+// Hai kho checkpoint: code ở <WORKSPACE>/.aidt-git; tài liệu của đội (ngoài dự án) ở <DOCS>/.aidt-git, đường dẫn trong kho
+// tài liệu tính từ <DOCS> (features/<slug>/spec.md). Backend/Frontend xem kho code; BA/Leader/Tester xem kho tài liệu.
+module.exports = function createHistory({ workspace, docsDir = path.join(workspace, 'docs'), logsDir, pipeline }) {
+  const REPOS = {
+    code: { gitDir: path.join(workspace, '.aidt-git'), tree: workspace, feat: 'docs/features' },
+    docs: { gitDir: path.join(docsDir, '.aidt-git'), tree: docsDir, feat: 'features' },
+  };
+  // Dự án cũ chưa chuyển tài liệu ra ngoài (docsDir nằm trong workspace) → tài liệu vẫn ở kho code
+  const docsInside = path.resolve(docsDir).toLowerCase().startsWith(path.resolve(workspace).toLowerCase() + path.sep);
+  const repoOf = agent => (VIEWS[agent].code || docsInside ? REPOS.code : REPOS.docs);
+  const featuresDir = path.join(docsDir, 'features');
 
-  function git(args, timeout = 20000) {
-    const r = spawnSync('git', ['-c', 'core.quotepath=false', `--git-dir=${gitDir}`, `--work-tree=${workspace}`, ...args],
-      { cwd: workspace, encoding: 'utf8', windowsHide: true, timeout, maxBuffer: 64 * 1024 * 1024 });
+  function git(args, repo = REPOS.code, timeout = 20000) {
+    const r = spawnSync('git', ['-c', 'core.quotepath=false', `--git-dir=${repo.gitDir}`, `--work-tree=${repo.tree}`, ...args],
+      { cwd: repo.tree, encoding: 'utf8', windowsHide: true, timeout, maxBuffer: 64 * 1024 * 1024 });
     if (r.error) return { ok: false, out: '', error: r.error.code === 'ENOENT' ? 'Máy chưa cài Git nên không có lịch sử checkpoint.' : r.error.message };
     return { ok: r.status === 0, out: r.stdout || '', error: String(r.stderr || '').trim() };
   }
 
   // Toàn bộ commit (cache theo HEAD)
-  let commitCache = { head: null, map: null };
-  function allCommits() {
-    const head = git(['rev-parse', 'HEAD']);
+  const commitCache = new Map();   // kho → { head, map }
+  function allCommits(repo) {
+    const head = git(['rev-parse', 'HEAD'], repo);
     if (!head.ok) return { error: head.error || 'Kho checkpoint chưa có commit nào.' };
     const h = head.out.trim();
-    if (commitCache.head === h) return { map: commitCache.map };
-    const r = git(['log', '--format=%H%x1f%P%x1f%aI%x1f%s']);
+    if (commitCache.get(repo)?.head === h) return { map: commitCache.get(repo).map };
+    const r = git(['log', '--format=%H%x1f%P%x1f%aI%x1f%s'], repo);
     if (!r.ok) return { error: r.error };
     const map = new Map();
     for (const line of r.out.split('\n')) {
@@ -117,7 +125,7 @@ module.exports = function createHistory({ workspace, logsDir, pipeline }) {
       const [hash, parents, date, subject] = line.split('\x1f');
       map.set(hash, { hash, parent: (parents || '').split(' ')[0] || null, date, subject });
     }
-    commitCache = { head: h, map };
+    commitCache.set(repo, { head: h, map });
     return { map };
   }
 
@@ -134,9 +142,10 @@ module.exports = function createHistory({ workspace, logsDir, pipeline }) {
   function specs(agent, slug) {
     const v = VIEWS[agent];
     if (v.code) return [v.code, ...NO_SECRETS];
-    const base = slug ? `docs/features/${slug}` : null;
-    const out = (v.track || []).map(f => (base ? `${base}/${f}` : `:(glob)docs/features/*/${f}`));
-    for (const d of v.trackDirs || []) out.push(base ? `${base}/${d}` : `:(glob)docs/features/*/${d}/**`);
+    const feat = repoOf(agent).feat;
+    const base = slug ? `${feat}/${slug}` : null;
+    const out = (v.track || []).map(f => (base ? `${base}/${f}` : `:(glob)${feat}/*/${f}`));
+    for (const d of v.trackDirs || []) out.push(base ? `${base}/${d}` : `:(glob)${feat}/*/${d}/**`);
     return out;
   }
 
@@ -145,18 +154,20 @@ module.exports = function createHistory({ workspace, logsDir, pipeline }) {
     const v = VIEWS[agent];
     if (/(^|\/)\.env(\.|$)/.test(file)) return false;
     if (v.code) return file === v.code || file.startsWith(v.code + '/');
-    const m = file.match(/^docs\/features\/([\w.-]+)\/(.+)$/);
+    const feat = repoOf(agent).feat;
+    const m = file.startsWith(feat + '/') ? file.slice(feat.length + 1).match(/^([\w.-]+)\/(.+)$/) : null;
     if (!m || (slug && m[1] !== slug)) return false;
     return (v.track || []).includes(m[2]) || (v.trackDirs || []).some(d => m[2].startsWith(d + '/'));
   }
 
   function history(agent, slug) {
-    if (!fs.existsSync(gitDir)) {
+    const repo = repoOf(agent);
+    if (!fs.existsSync(repo.gitDir)) {
       return { available: false, reason: 'Chưa có kho checkpoint (.aidt-git). Lịch sử sẽ được ghi từ lần chạy tới (cần cài Git, GIT_CHECKPOINT không tắt).', commits: [] };
     }
-    const all = allCommits();
+    const all = allCommits(repo);
     if (all.error) return { available: false, reason: all.error, commits: [] };
-    const r = git(['log', '-n', '200', '--format=%x1e%H', '--numstat', '--', ...specs(agent, slug)]);
+    const r = git(['log', '-n', '200', '--format=%x1e%H', '--numstat', '--', ...specs(agent, slug)], repo);
     if (!r.ok) return { available: false, reason: r.error || 'Không đọc được lịch sử git.', commits: [] };
     const commits = [];
     for (const chunk of r.out.split('\x1e')) {
@@ -182,8 +193,8 @@ module.exports = function createHistory({ workspace, logsDir, pipeline }) {
       };
       if (agent === 'tester' && commits.length < 60) {
         item.testcases = files.filter(f => /(^|\/)testcases\.md$/.test(f.path)).map(f => {
-          const curText = git(['show', `${c.hash}:${f.path}`]);
-          const prevText = c.parent ? git(['show', `${c.parent}:${f.path}`]) : { ok: false };
+          const curText = git(['show', `${c.hash}:${f.path}`], repo);
+          const prevText = c.parent ? git(['show', `${c.parent}:${f.path}`], repo) : { ok: false };
           return { path: f.path, ...diffTestcases(prevText.ok ? prevText.out : '', curText.ok ? curText.out : '') };
         });
       }
@@ -196,7 +207,7 @@ module.exports = function createHistory({ workspace, logsDir, pipeline }) {
     if (!VIEWS[agent]) throw new Error('Agent không hợp lệ');
     if (!/^[0-9a-f]{4,40}$/i.test(String(commit || ''))) throw new Error('Mã commit không hợp lệ');
     if (file && (/(^|\/)\.\.(\/|$)/.test(file) || file.startsWith(':') || !belongs(agent, file, slug))) throw new Error('File không thuộc phạm vi của agent này');
-    const r = git(['show', '--format=', '--no-color', '--no-ext-diff', '-U3', commit, '--', ...(file ? [file] : specs(agent, slug))]);
+    const r = git(['show', '--format=', '--no-color', '--no-ext-diff', '-U3', commit, '--', ...(file ? [file] : specs(agent, slug))], repoOf(agent));
     if (!r.ok) throw new Error(r.error || 'Không đọc được thay đổi');
     return { text: r.out.length > MAX_DIFF ? r.out.slice(0, MAX_DIFF) + '\n… (đã cắt bớt, thay đổi quá dài)' : r.out };
   }
@@ -207,7 +218,7 @@ module.exports = function createHistory({ workspace, logsDir, pipeline }) {
     if (!fs.existsSync(p)) return null;
     const stat = fs.statSync(p);
     const content = stat.size > MAX_DOC ? fs.readFileSync(p, 'utf8').slice(0, MAX_DOC) + '\n\n… (file quá dài, đã cắt bớt)' : fs.readFileSync(p, 'utf8');
-    return { name, path: `docs/features/${slug}/${name}`, content, mtime: stat.mtime.toISOString(), size: stat.size };
+    return { name, path: `@docs/features/${slug}/${name}`, content, mtime: stat.mtime.toISOString(), size: stat.size };
   }
 
   function codeStats(dir) {
@@ -320,7 +331,7 @@ module.exports = function createHistory({ workspace, logsDir, pipeline }) {
     const out = { agent, ...ov, history: history(agent, scope), historyScope: scope, work: work(agent) };
     if (VIEWS[agent].code) {
       // Bài học sau khi sửa bug của dev này (docs/lessons/BE-xxx.json / FE-xxx.json), lỗi lặp nhiều lên trước
-      const { lessons: all, problems } = lessonsOf(workspace).read();
+      const { lessons: all, problems } = lessonsOf(workspace, docsDir).read();
       out.lessons = {
         repeat: lessonsOf.REPEAT,
         items: all.filter(l => l.owner === agent).sort((a, b) => b.occurrences - a.occurrences || a.id.localeCompare(b.id)),

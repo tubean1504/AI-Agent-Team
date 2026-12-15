@@ -26,9 +26,11 @@ const profiles = require('./profile');
 const chats = require('./chats')({ root: path.join(ROOT, 'chats') });
 const uploads = require('./uploads'); // ảnh chụp màn hình / PDF đính kèm trong ô chat → <WORKSPACE>/.aidt/uploads
 let WORKSPACE = path.resolve(projects.current().path);
+// Tài liệu của đội (spec, thiết kế, bug, bài học, tổng quan) nằm NGOÀI dự án: project-docs/<dự án>/ (git-ignore trong công cụ)
+let DOCS = path.resolve(projects.current().docs);
 const CLAUDE_BIN = resolveClaudeBin();
-const makePipeline = ws => require('./pipeline')({
-  workspace: ws, templateDir: path.join(ROOT, 'template'),
+const makePipeline = (ws, docs) => require('./pipeline')({
+  workspace: ws, docsDir: docs, templateDir: path.join(ROOT, 'template'),
   // MAX_FIX_ROUNDS: số vòng tối đa trước khi tạm dừng hỏi bạn (mặc định 10; 0 = không giới hạn, chạy đến khi hết bug)
   maxRounds: /^\d+$/.test(String(process.env.MAX_FIX_ROUNDS || '').trim()) ? Number(process.env.MAX_FIX_ROUNDS) : 10,
   reopenLimit: Math.max(1, Number(process.env.REOPEN_LIMIT) || 3),
@@ -46,7 +48,7 @@ const makePipeline = ws => require('./pipeline')({
   rubricFile: path.join(ROOT, 'review-rubric.md'),
   evalDir: path.join(ROOT, 'eval', 'cases'),
 });
-let pipeline = makePipeline(WORKSPACE);
+let pipeline = makePipeline(WORKSPACE, DOCS);
 // MODEL_PRESET: chọn model theo vai khi chưa đặt MODEL_<VAI> riêng. quality (mặc định) = model mặc định của Claude Code cho mọi vai.
 // Đổi preset xong nên chạy vài case trong eval/cases rồi xem `node eval.js` để chắc chất lượng không giảm.
 const MODEL_PRESETS = {
@@ -79,13 +81,14 @@ function killTree(child, signal = 'SIGTERM') {
 const LOGS = path.join(ROOT, 'logs');
 const BACKUPS = path.join(ROOT, 'backups');
 // Lịch sử làm việc của từng agent (trang /agent): tài liệu, lịch sử thay đổi từ checkpoint, các lần làm việc từ log
-const makeHistory = () => require('./history')({ workspace: WORKSPACE, logsDir: LOGS, pipeline });
+const makeHistory = () => require('./history')({ workspace: WORKSPACE, docsDir: DOCS, logsDir: LOGS, pipeline });
 let agentHistory = makeHistory();
 
 // Chuyển sang dự án khác: mọi chỗ dùng WORKSPACE đọc giá trị mới; tạo lại bộ điều phối + lịch sử cho thư mục mới
-function useWorkspace(dir) {
-  WORKSPACE = path.resolve(dir);
-  pipeline = makePipeline(WORKSPACE);
+function useWorkspace(p) {
+  WORKSPACE = path.resolve(p.path);
+  DOCS = path.resolve(p.docs || projects.docsOf(p));
+  pipeline = makePipeline(WORKSPACE, DOCS);
   agentHistory = makeHistory();
   console.log('  Đổi dự án → ' + WORKSPACE);
 }
@@ -100,7 +103,7 @@ function adoptProject(dir, type) {
     && !fs.readFileSync(md, 'utf8').includes('Quy tắc chung của AI Dev Team')) fs.copyFileSync(md, keep);
 }
 // Thư mục đã có code/tài liệu của người dùng chưa (bỏ qua những thứ công cụ tự tạo) → giao diện đề nghị BA + Leader phân tích
-const TOOL_MADE = new Set(['.git', '.aidt', '.aidt-git', '.claude', 'CLAUDE.md', 'CLAUDE.project.md', 'docs', 'node_modules', '.DS_Store', 'Thumbs.db']);
+const TOOL_MADE = new Set(['.git', '.aidt', '.aidt-git', '.claude', 'CLAUDE.md', 'CLAUDE.project.md', '.mcp.json', 'node_modules', '.DS_Store', 'Thumbs.db']);
 function hasExistingCode(dir) {
   try { return fs.readdirSync(dir).some(n => !TOOL_MADE.has(n)); } catch { return false; }
 }
@@ -108,7 +111,7 @@ const RESTART_CODE = 42;
 const UNDER_LAUNCHER = process.env.AIDT_LAUNCHER === '1';
 const AUTO_FIX = (process.env.AUTO_FIX || 'on').toLowerCase() !== 'off';
 const AUTO_FIX_PER_HOUR = 3;
-const IGNORE = new Set(['node_modules', '.git', 'logs', '.env', 'vendor', 'target', 'dist', 'build', '.next', 'backups']);
+const IGNORE = new Set(['node_modules', '.git', '.aidt-git', 'logs', '.env', 'vendor', 'target', 'dist', 'build', '.next', 'backups']);
 
 let current = null;          // job đang chạy (1 job tại một thời điểm, có thể gồm nhiều session song song)
 let lastJob = null;          // job vừa xong (giữ luồng sự kiện để trang tải lại giữa chừng vẫn nhận nốt phần cuối)
@@ -165,14 +168,69 @@ function ensureWorkspace() {
     copyDirNoOverwrite(path.join(ROOT, 'template'), WORKSPACE);
   }
   ensureMcp();
+  fs.mkdirSync(DOCS, { recursive: true });
+  migrateDocs();
+  excludeFromProjectGit();
 }
 
+// Bản cũ để tài liệu trong <dự án>/docs/: chuyển các phần do công cụ tạo ra thư mục tài liệu ngoài dự án (một lần).
+// Chỉ chuyển đúng các mục của công cụ; tài liệu riêng của dự án trong docs/ giữ nguyên.
+const TOOL_DOCS = ['features', 'overview', 'lessons', 'devops.json', 'deploy-report.md'];
+function migrateDocs() {
+  const old = path.join(WORKSPACE, 'docs');
+  if (path.resolve(old) === path.resolve(DOCS) || !fs.existsSync(old)) return;
+  for (const name of TOOL_DOCS) {
+    const src = path.join(old, name), dst = path.join(DOCS, name);
+    if (!fs.existsSync(src)) continue;
+    if (fs.existsSync(dst)) { console.log(`  [docs] Bỏ qua ${name}: đã có ở ${DOCS} (bản trong dự án giữ nguyên, hãy tự gộp nếu cần)`); continue; }
+    try {
+      fs.cpSync(src, dst, { recursive: true });
+      fs.rmSync(src, { recursive: true, force: true });
+      console.log(`  [docs] Đã chuyển docs/${name} → ${dst}`);
+    } catch (e) { console.log(`  [docs] Không chuyển được docs/${name}: ${e.message}`); }
+  }
+  try { if (!fs.readdirSync(old).length) fs.rmdirSync(old); } catch {}
+}
+
+// Dự án có git riêng: thêm file cấu hình agent của công cụ vào .git/info/exclude (chỉ trên máy này, không sửa .gitignore)
+// để không bị commit nhầm. File dự án đã commit từ trước (vd CLAUDE.md gốc) thì git vẫn theo dõi: chỉ cảnh báo.
+const AGENT_FILES = ['.claude/', '.aidt/', '.aidt-git/', 'CLAUDE.md', 'CLAUDE.project.md', '.mcp.json'];
+const EXCLUDE_MARK = '# AI Dev Team: file cấu hình agent, chỉ bỏ qua trên máy này';
+let gitWarnings = [];
+function excludeFromProjectGit() {
+  gitWarnings = [];
+  const dotGit = path.join(WORKSPACE, '.git');
+  if (!fs.existsSync(dotGit) || !fs.statSync(dotGit).isDirectory()) return;
+  const file = path.join(dotGit, 'info', 'exclude');
+  try {
+    const cur = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+    const have = new Set(cur.split(/\r?\n/).map(l => l.trim()));
+    const add = AGENT_FILES.filter(x => !have.has(x) && !have.has('/' + x));
+    if (add.length) {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.appendFileSync(file, `${cur && !cur.endsWith('\n') ? '\n' : ''}${have.has(EXCLUDE_MARK) ? '' : EXCLUDE_MARK + '\n'}${add.join('\n')}\n`);
+    }
+  } catch (e) { console.log('  [git] Không ghi được .git/info/exclude: ' + e.message); }
+  // File đã được git theo dõi thì exclude không có tác dụng
+  const r = spawnSync('git', ['ls-files', '--', ...AGENT_FILES.map(x => x.replace(/\/$/, ''))], { cwd: WORKSPACE, encoding: 'utf8', windowsHide: true, timeout: 15000 });
+  if (!r.error && r.status === 0) {
+    const tracked = [...new Set(r.stdout.split(/\r?\n/).filter(Boolean).map(x => (x.includes('/') ? x.split('/')[0] + '/' : x)))];
+    if (tracked.length) gitWarnings = tracked;
+  }
+}
 // ---------- checkpoint: kho git RIÊNG (.aidt-git) trong WORKSPACE, không đụng git của dự án ----------
 // Xem lại:  git --git-dir=.aidt-git --work-tree=. log --oneline
 // Quay lại: git --git-dir=.aidt-git --work-tree=. checkout <commit> -- <file hoặc thư mục>
 let gitMissing = false;
+// Checkpoint cả code (kho trong dự án) lẫn tài liệu của đội (kho riêng trong thư mục tài liệu ngoài dự án), cùng nhãn
 function checkpoint(label) {
+  const code = checkpointRepo(label, WORKSPACE, true);
+  if (path.resolve(DOCS) !== path.resolve(path.join(WORKSPACE, 'docs'))) { try { fs.mkdirSync(DOCS, { recursive: true }); checkpointRepo(label, DOCS, false); } catch {} }
+  return code;
+}
+function checkpointRepo(label, tree, isProject) {
   if (!GIT_CHECKPOINT || gitMissing) return null;
+  const WORKSPACE = tree;   // (giữ tên biến cũ trong thân hàm)
   const gitDir = path.join(WORKSPACE, '.aidt-git');
   const git = (...a) => spawnSync('git', [`--git-dir=${gitDir}`, `--work-tree=${WORKSPACE}`, ...a], { cwd: WORKSPACE, encoding: 'utf8', windowsHide: true, timeout: 120000 });
   try {
@@ -189,7 +247,7 @@ function checkpoint(label) {
          '*.db-shm', '*.db-wal', 'playwright-report/', 'test-results/', '.claude/settings.local.json', ''].join('\n'));
       // Dự án đã có git riêng: ẩn .aidt-git khỏi git đó (chỉ trên máy này, không sửa .gitignore của bạn)
       const ownExclude = path.join(WORKSPACE, '.git', 'info', 'exclude');
-      if (fs.existsSync(path.join(WORKSPACE, '.git')) && !fs.statSync(path.join(WORKSPACE, '.git')).isFile()) {
+      if (isProject && fs.existsSync(path.join(WORKSPACE, '.git')) && !fs.statSync(path.join(WORKSPACE, '.git')).isFile()) {
         try {
           const cur = fs.existsSync(ownExclude) ? fs.readFileSync(ownExclude, 'utf8') : '';
           if (!cur.includes('.aidt-git')) { fs.mkdirSync(path.dirname(ownExclude), { recursive: true }); fs.appendFileSync(ownExclude, '\n.aidt-git/\n'); }
@@ -224,9 +282,12 @@ function ensureMcp() {
   fs.writeFileSync(file, JSON.stringify(cfg, null, 2));
 }
 
+// "@docs/..." = thư mục tài liệu của đội (ngoài dự án); còn lại tính từ thư mục dự án
 function safePath(relPath) {
-  const p = path.resolve(WORKSPACE, relPath || '.');
-  if (p !== WORKSPACE && !p.startsWith(WORKSPACE + path.sep)) throw new Error('Đường dẫn không hợp lệ');
+  let base = WORKSPACE, r = String(relPath || '.');
+  if (r === '@docs' || r.startsWith('@docs/')) { base = DOCS; r = r.slice(6) || '.'; }
+  const p = path.resolve(base, r);
+  if (p !== base && !p.startsWith(base + path.sep)) throw new Error('Đường dẫn không hợp lệ');
   return p;
 }
 
@@ -265,6 +326,8 @@ function writePermissions(dir, { allowDirs = [] } = {}) {
     allow: PERMISSION_LEVEL === 'safe' ? [...BASE_TOOLS, ...mcp, ...SAFE_BASH] : [...BASE_TOOLS, ...mcp, 'Bash'],
     deny: DENY,
   };
+  // Thư mục ngoài cwd agent được đọc/ghi (vd thư mục tài liệu của đội nằm ngoài dự án)
+  if (allowDirs.length) cfg.permissions.additionalDirectories = allowDirs.map(d => path.resolve(d));
   // Lớp chặn thứ hai (guard.js, hook PreToolUse): đọc nội dung lệnh thật, chặn lệnh nguy hiểm và ghi/xoá ngoài thư mục được phép.
   // Giữ nguyên các hook khác của người dùng; chỉ thay hook guard của công cụ.
   cfg.hooks = cfg.hooks || {};
@@ -423,6 +486,8 @@ function startJob(res, { kind, user, run, onFinish, afterEnd }) {
   // Chạy agent; nếu token hỏng thì đánh dấu, tự chuyển sang token kế tiếp và chạy lại (giữ nguyên session)
   const runAgent = async ({ agent, prompt, sessionId, cwd = WORKSPACE, extraArgs = [] }) => {
     if (job.stopped) return { ok: false, stopped: true, sessionId };
+    // Đội agent (cwd = dự án) được làm việc trong thư mục tài liệu ngoài dự án
+    if (cwd === WORKSPACE && !extraArgs.includes('--add-dir')) extraArgs = [...extraArgs, '--add-dir', q(DOCS)];
     for (let attempt = 0; attempt < 10; attempt++) {
       const tok = tokens.current();
       if (!tok) {
@@ -567,7 +632,7 @@ function runTeam(res, body, user) {
     return json(res, 400, { error: 'Không còn Claude token dùng được. Super Admin hãy vào menu 🔑 Claude token để thêm hoặc bật lại token.' });
   }
   ensureWorkspace();
-  writePermissions(WORKSPACE);
+  writePermissions(WORKSPACE, { allowDirs: [DOCS] });
 
   if (mode === 'feature' || mode === 'resume' || mode === 'bugfix' || mode === 'onboard') {
     let st;
@@ -599,7 +664,9 @@ function runTeam(res, body, user) {
     run: async ctx => {
       if (routed) ctx.send({ type: 'routed', kind: routed.kind, reason: routed.reason, message: routed.message });
       ctx.checkpoint(`trước Trợ lý: ${message.slice(0, 60)}`);
-      const r = await ctx.runAgent({ agent: 'assistant', prompt: message, sessionId: body.sessionId });
+      // Tài liệu của đội nằm ngoài dự án: nhắc Trợ lý ở tin nhắn đầu của mỗi session
+      const docsNote = body.sessionId ? '' : `(Ghi chú của công cụ: tài liệu của đội — spec, thiết kế, bug, test, bài học, tổng quan — nằm NGOÀI dự án ở \`${DOCS.replace(/\\/g, '/')}/\`; "docs/features", "docs/lessons", "docs/overview" trong CLAUDE.md nghĩa là thư mục đó. Không tạo các thư mục này trong dự án.)\n\n`;
+      const r = await ctx.runAgent({ agent: 'assistant', prompt: docsNote + message, sessionId: body.sessionId });
       if (r.sessionId) ctx.send({ type: 'chat_session', sessionId: r.sessionId });
     },
   });
@@ -645,6 +712,7 @@ function buildOptimizePrompt(body, backupDir) {
     `Số lượt chạy gần nhất cần phân tích: ${Math.min(50, Math.max(3, Number(body.last) || 15))} (lệnh: node analyze-usage.js --last <số>)`,
     body.note ? `Ghi chú của người dùng: ${String(body.note).slice(0, 1000)}` : '',
     `- Thư mục dự án của đội agent (WORKSPACE): ${WORKSPACE}`,
+    `- Thư mục tài liệu của đội (ngoài dự án: features/<slug>/, lessons/, overview/): ${DOCS}`,
     `- Bản sao lưu trước khi sửa: ${rel(backupDir)}`,
     `- Cấu hình hiện tại: MAX_FIX_ROUNDS=${process.env.MAX_FIX_ROUNDS || '(mặc định 10)'}, CONTEXT_RESET_TOKENS=${process.env.CONTEXT_RESET_TOKENS || '(mặc định 120000)'}, QUALITY_GATE=${process.env.QUALITY_GATE || 'strict'}, MODEL_PRESET=${MODEL_PRESET}, model: ${['LEADER', 'BA', 'BACKEND', 'FRONTEND', 'TESTER', 'DEVOPS', 'REVIEWER'].map(a => `${a}=${modelFor(a.toLowerCase()) || 'mặc định'}`).join(', ')}, REVIEW_GATE=${process.env.REVIEW_GATE ?? 'ba,design'}, DOC_REVIEW=${process.env.DOC_REVIEW || 'warn'}`,
     '',
@@ -664,6 +732,7 @@ function buildDoctorPrompt(body, backupDir) {
     'Thông tin:',
     `- Log lượt chạy lỗi: ${body.log || '(không có)'}  (NDJSON, trong thư mục logs/)`,
     `- Thư mục dự án của đội agent (WORKSPACE): ${WORKSPACE}`,
+    `- Thư mục tài liệu của đội (ngoài dự án: features/<slug>/, lessons/, overview/): ${DOCS}`,
     `- Bản sao lưu trước khi sửa: ${rel(backupDir)}`,
     `- Hệ điều hành: ${OS_LABEL} (${process.platform} ${os.release()}) · Node ${process.version} · khởi động bằng ${START_FILE}`,
     `- Claude Code: ${CLAUDE_BIN} · Quyền agent: ${PERMISSION_LEVEL} · Chạy qua launcher: ${UNDER_LAUNCHER ? 'có' : 'không'}`,
@@ -683,7 +752,7 @@ function runDoctor(res, body, user) {
     }
     autoFixTimes.push(now);
   }
-  writePermissions(ROOT, { allowDirs: [WORKSPACE] });
+  writePermissions(ROOT, { allowDirs: [WORKSPACE, DOCS] });
   const backupDir = makeBackup();
   const before = snapshot();
   let restart = false;
@@ -691,7 +760,7 @@ function runDoctor(res, body, user) {
   startJob(res, {
     kind: 'doctor',
     user,
-    run: ctx => ctx.runAgent({ agent: 'doctor', prompt: buildDoctorPrompt(body, backupDir), cwd: ROOT, extraArgs: ['--add-dir', q(WORKSPACE)] }),
+    run: ctx => ctx.runAgent({ agent: 'doctor', prompt: buildDoctorPrompt(body, backupDir), cwd: ROOT, extraArgs: ['--add-dir', q(WORKSPACE), '--add-dir', q(DOCS)] }),
     onFinish: () => {
       const out = [];
       const changed = diffSnap(before, snapshot());
@@ -884,7 +953,8 @@ const server = http.createServer(async (req, res) => {
         lastJob: lastJob ? { id: lastJob.id, lines: lastJob.lines.length } : null,
         autoFix: AUTO_FIX, launcher: UNDER_LAUNCHER, permission: PERMISSION_LEVEL,
         // Tài liệu tổng quan (luồng nhận dự án có sẵn) đã có chưa
-        overview: Object.values(pipeline.OVERVIEW_FILES).filter(f => fs.existsSync(path.join(WORKSPACE, f))),
+        overview: Object.values(pipeline.OVERVIEW_FILES).filter(f => fs.existsSync(path.join(DOCS, f))).map(f => `@docs/${f}`),
+        docs: DOCS, gitWarnings,
       });
     }
     if (req.method === 'POST' && url.pathname === '/api/run') return runTeam(res, await readBody(req), user);
@@ -916,7 +986,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && url.pathname === '/api/pipeline/latest') {
       const st = pipeline.latest();
       return json(res, 200, st ? { slug: st.slug, task: st.task, status: st.status, stage: st.stage, round: st.round, error: st.error || null, updatedAt: st.updatedAt,
-        reviewStage: st.awaitingReview || null, dir: `docs/features/${st.slug}` } : {});
+        reviewStage: st.awaitingReview || null, dir: `@docs/features/${st.slug}` } : {});
     }
     if (req.method === 'GET' && url.pathname === '/api/pipeline/list') return json(res, 200, { features: pipeline.list() });
     // ---------- dự án (chọn: mọi người dùng; thêm/xoá: Super Admin) ----------
@@ -930,7 +1000,7 @@ const server = http.createServer(async (req, res) => {
       try {
         if (url.pathname === '/api/projects/select') {
           const p = projects.select(body.id);
-          useWorkspace(p.path);
+          useWorkspace(p);
           return json(res, 200, { ok: true, project: p, projects: projects.list() });
         }
         if (user.role !== 'superadmin') return json(res, 403, { error: 'Chỉ Super Admin mới thêm/xoá được dự án.' });
@@ -938,12 +1008,12 @@ const server = http.createServer(async (req, res) => {
           const p = projects.add({ name: body.name, path: body.path });
           const hasCode = hasExistingCode(p.path);
           adoptProject(p.path, body.type);
-          if (body.select) { projects.select(p.id); useWorkspace(p.path); }
+          if (body.select) { projects.select(p.id); useWorkspace(p); }
           return json(res, 200, { ok: true, project: p, hasCode, projects: projects.list() });
         }
         const wasCurrent = projects.current().id === body.id;
         projects.remove(body.id);
-        if (wasCurrent) useWorkspace(projects.current().path);
+        if (wasCurrent) useWorkspace(projects.current());
         return json(res, 200, { ok: true, projects: projects.list() });
       } catch (e) { return json(res, 400, { error: e.message }); }
     }
@@ -990,10 +1060,15 @@ const server = http.createServer(async (req, res) => {
     }
     // Đánh giá chất lượng đội agent (chỉ đọc pipeline.json/bugs/log, ghi logs/eval-report.md)
     if (req.method === 'GET' && url.pathname === '/api/eval') {
-      try { return json(res, 200, evaluation.build({ workspace: WORKSPACE, root: ROOT })); }
+      try { return json(res, 200, evaluation.build({ workspace: WORKSPACE, root: ROOT, docsDir: DOCS })); }
       catch (e) { return json(res, 500, { error: e.message }); }
     }
-    if (req.method === 'GET' && url.pathname === '/api/files') { ensureWorkspace(); return json(res, 200, { files: listTree(WORKSPACE) }); }
+    if (req.method === 'GET' && url.pathname === '/api/files') {
+      ensureWorkspace();
+      // Tài liệu của đội (ngoài dự án) hiện như một thư mục ảo "@docs" đầu cây
+      const docs = [{ path: '@docs', type: 'dir', depth: 0, label: '📚 Tài liệu của đội (ngoài dự án)' }, ...listTree(DOCS, '@docs', [], 1)];
+      return json(res, 200, { files: [...docs, ...listTree(WORKSPACE)] });
+    }
     if (req.method === 'GET' && url.pathname === '/api/file') {
       const p = safePath(url.searchParams.get('p'));
       if (fs.statSync(p).size > 300 * 1024) return json(res, 200, { content: '(File quá lớn để xem ở đây)' });
@@ -1056,6 +1131,7 @@ server.listen(PORT, HOST, () => {
   console.log('');
   console.log('  AI Dev Team đang chạy:  http://localhost:' + PORT);
   console.log('  Thư mục dự án:          ' + WORKSPACE + ` (${projects.current().name})`);
+  console.log('  Tài liệu của đội:        ' + DOCS + ' (ngoài dự án)');
   console.log('  Claude Code:            ' + CLAUDE_BIN);
   console.log('  Quyền agent:            ' + (PERMISSION_LEVEL === 'safe' ? 'safe (chỉ lệnh trong danh sách)' : 'full (mọi lệnh trừ danh sách cấm)'));
   console.log('  Tool Doctor tự sửa:     ' + (AUTO_FIX ? 'bật' : 'tắt'));

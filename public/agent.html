@@ -394,7 +394,7 @@ function renderLessons() {
   const items = L.items || [];
   const repeated = items.filter(l => l.occurrences >= rep);
   const intro = `<p class="muted" style="margin:14px 0">Sau mỗi lần sửa bug, ${esc(who(S.agent))} phải đối chiếu với bài học đã có, rà code tìm chỗ bị lỗi tương tự, rồi tạo hoặc cập nhật bài học.
-    Bài học nằm ở <code>docs/lessons/${S.agent === 'backend' ? 'BE' : 'FE'}-xxx.json</code> (dùng chung mọi tính năng). Bài lặp từ ${rep} lần được nhắc lại khi xây tính năng mới.</p>`;
+    Bài học nằm ở <code>@docs/lessons/${S.agent === 'backend' ? 'BE' : 'FE'}-xxx.json</code> (dùng chung mọi tính năng). Bài lặp từ ${rep} lần được nhắc lại khi xây tính năng mới.</p>`;
   const probs = (L.problems || []).length ? `<div class="err">File bài học sai định dạng (công cụ sẽ trả lại dev sửa ở lần sửa bug tới):<br>${L.problems.map(esc).join('<br>')}</div>` : '';
   if (!items.length) return intro + probs + `<div class="note">Chưa có bài học nào. Bài học sẽ được ghi từ vòng sửa lỗi tới.</div>`;
   return intro + probs + `<div class="stats">
