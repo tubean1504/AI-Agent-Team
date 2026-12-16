@@ -106,6 +106,29 @@ Mỗi thành viên chạy trong **một session Claude riêng**. Họ không nó
 - Dự án chưa có hồ sơ: **BA tự đề xuất** `.aidt/project.json` ở lượt đầu; bạn xem và duyệt cùng spec ở điểm dừng duyệt.
 - Dự án có sẵn `CLAUDE.md` riêng: bản gốc được giữ ở `CLAUDE.project.md`, agent đọc và ưu tiên quy tắc riêng đó.
 
+## 📊 Trung tâm điều hành (`/control`)
+
+Mở bằng nút **📊 Trung tâm điều hành** ở đầu trang chat (hoặc `http://localhost:3000/control`). Trang tự cập nhật vài giây một lần.
+- **Tổng quan**: tính năng đang làm và từng bước; việc đang chờ bạn (lệnh rủi ro, câu hỏi, đề xuất, giả định, cảnh báo môi trường) trả lời ngay tại chỗ; trạng thái từng agent; quyết định gần đây; chi phí hôm nay so với ngân sách; phần mềm có trên máy.
+- **Cần bạn xử lý**: lọc theo loại; xem đề xuất của agent, nhận định của Leader/BA, bảng phương án được/mất; chọn phương án hoặc trả lời khác; duyệt/từ chối lệnh rủi ro. Mục chặn tiến độ: trả lời xong bấm **Tiếp tục**.
+- **Hoạt động agent**: từng agent đang làm gì (đọc/sửa file nào, chạy lệnh gì, lỗi, chờ duyệt), danh sách việc agent tự lập, việc trong plan.md, câu hỏi/đề xuất agent đã nêu, file đã sửa (+/− dòng), token và chi phí.
+
+## 💰 Giới hạn chi phí, thời gian và che secret
+
+- `DAILY_BUDGET_USD` (mặc định 0 = tắt): ngân sách Claude mỗi ngày cho một dự án. Hết ngân sách thì quy trình **tạm dừng chờ bạn**; bấm Tiếp tục = đồng ý chạy vượt cho lượt đó.
+- `STEP_TIMEOUT_MIN` (mặc định 90): một lượt agent chạy quá số phút này (treo, lặp) thì bị dừng.
+- `STEP_MAX_TURNS` (mặc định 0 = không giới hạn): số lượt tối đa của agent trong một bước.
+- Log và luồng gửi trình duyệt tự **che secret**: token Claude/GitHub/AWS/Stripe/Slack, `Bearer ...`, `*_PASSWORD=`, `*_TOKEN=`, `*_KEY=`, private key.
+- Công cụ kiểm tra phần mềm có trên máy (Node, PHP, Composer, Python, Java, Go, Rust, .NET, Git, MySQL, Docker và engine, Flutter) lúc khởi động; agent được báo để chọn stack phù hợp, thiếu thì ghi câu hỏi thay vì tự cài.
+
+## 📬 Câu hỏi, đề xuất, giả định của đội (hộp việc)
+
+- Agent gặp điều chưa rõ, muốn làm khác spec/thiết kế, hoặc phải tự giả định: ghi một mục vào hộp việc (`inbox/` của tính năng) rồi **làm tiếp theo đề xuất của mình**, không dừng chờ.
+- Câu hỏi nghiệp vụ gửi **BA**, kỹ thuật và đề xuất lệch thiết kế gửi **Leader**. Sau mỗi bước, BA/Leader tự quyết những gì trong thẩm quyền; chỉ chuyển **bạn** khi đổi phạm vi, hạ tầng, dữ liệu đang có, chi phí, bảo mật hoặc quy tắc nghiệp vụ chưa có. Giả định luôn gửi bạn xác nhận.
+- Trong khung chat hiện thẻ **📬 việc cần bạn xem**: đề xuất của agent, nhận định của Leader/BA, các phương án; bấm chọn hoặc trả lời khác. Câu trả lời được đưa vào nhiệm vụ của các bước sau.
+- Chỉ mục **Chặn tiến độ** mới làm quy trình tạm dừng (⏸ Đội đang chờ bạn); trả lời xong bấm **Tiếp tục**.
+- **Lệnh rủi ro** (xoá/dựng lại database, `DROP`/`TRUNCATE`, xoá volume Docker): guard tạm dừng và hỏi bạn. Cho phép thì agent được chạy đúng lệnh đó một lần; từ chối thì agent làm cách khác.
+
 ## 📚 Tài liệu của đội nằm ngoài dự án (không commit nhầm)
 
 - Spec, thiết kế, bug, test, bài học, tổng quan dự án lưu ở **`project-docs/<tên-dự-án>-<id>/`** trong thư mục công cụ (đã git-ignore), không nằm trong dự án: `features/<slug>/`, `lessons/`, `overview/`, `devops.json`, `deploy-report.md`. Đường dẫn lưu cùng dự án trong `projects.json` (`docsPath`, sửa tay được). Dự án mặc định dùng `project-docs/default/`.

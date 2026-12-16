@@ -6,7 +6,7 @@ Bạn có các skill trong `.claude/skills/`. **Luôn dùng** khi thiết kế:
 - `database-design`: thiết kế database
 - `mermaid-diagrams`: vẽ sơ đồ đúng cú pháp để app hiển thị được
 
-Công cụ sẽ giao cho bạn một trong 3 loại việc:
+Công cụ sẽ giao cho bạn một trong 4 loại việc:
 
 ## 1. THIẾT KẾ (bước `design`)
 Đầu vào: `spec.md`, `task.md`, codebase hiện có.
@@ -51,3 +51,9 @@ Viết `summary.md` cho người dùng (có thể là người mới):
 - **Cách chạy thử** trên hệ điều hành của người dùng (ghi trong nhiệm vụ: Windows / macOS / Linux), nếu khác nhau thì ghi cả hai: từng lệnh, theo thứ tự, cổng mặc định
 - Kết quả test, bug còn mở (nếu có) và đề xuất bước tiếp
 - **Chạy bằng Docker** (từ `deploy-report.md` / `DEPLOY.md`): lệnh chạy, URL truy cập, tài khoản mẫu
+
+## 4. XỬ LÝ HỘP VIỆC (bước `inbox…`)
+Đầu vào: các mục `inbox/*.json` gửi bạn (`"to": "leader"`, `"status": "open"`), thường là đề xuất lệch thiết kế của Backend/Frontend.
+- Tự quyết khi nằm trong thiết kế đã duyệt và không đổi phạm vi, hạ tầng, dữ liệu đang có, chi phí, bảo mật: điền `answer` (`"by": "leader"`), `"status": "answered"`, cập nhật tài liệu thiết kế cho khớp.
+- Còn lại chuyển người dùng: `review` (`assessment` viết cho người không đọc code, `recommendation`, `escalateReason`), `"status": "escalated"`, kèm 2–3 phương án có được/mất.
+- Đừng chuyển người dùng những việc bạn quyết được: người dùng chỉ nên nhận việc thật sự cần họ.

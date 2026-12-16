@@ -61,6 +61,8 @@
       <button id="btnLogout" class="w-full text-left px-4 py-2 hover:bg-slate-50 text-rose-600">↩ Đăng xuất</button>
     </div>
   </div>
+  <a href="/control" class="text-sm px-3 py-2 rounded-lg border border-slate-300 hover:bg-slate-100"
+     title="Xem đội đang làm gì, câu hỏi và quyết định đang chờ bạn, chi phí">📊 Trung tâm điều hành</a>
   <button id="btnChats" class="text-sm px-3 py-2 rounded-lg border border-slate-300 hover:bg-slate-100"
           title="Xem lại và mở tiếp các cuộc trò chuyện cũ của dự án này">🕘 Lịch sử</button>
   <button id="btnNew" class="text-sm px-3 py-2 rounded-lg border border-slate-300 hover:bg-slate-100"
@@ -679,6 +681,83 @@ function reviewBox(slug, stage, dir, files) {
       <button class="btn-revise px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-slate-800 hover:bg-slate-100" data-slug="${esc(slug)}">✏️ Làm lại theo góp ý</button>
     </div>`;
 }
+// ---------- hộp việc: câu hỏi / đề xuất / giả định của agent và lệnh rủi ro chờ duyệt ----------
+const IB_TYPE = { question: ['Câu hỏi', 'bg-indigo-50 text-indigo-700'], decision: ['Quyết định kỹ thuật', 'bg-sky-50 text-sky-800'], assumption: ['Giả định', 'bg-slate-100 text-slate-700'] };
+const IB_BLOCK = { stage: ['Chặn tiến độ', 'bg-rose-50 text-rose-700'], partial: ['Chặn 1 phần việc', 'bg-amber-100 text-amber-900'] };
+const IB_WHO = { ba: 'BA', leader: 'Leader', backend: 'Backend', frontend: 'Frontend', tester: 'Tester', devops: 'DevOps', user: 'bạn' };
+const ibPill = p => (p ? `<span class="text-xs font-semibold px-2 py-0.5 rounded-full ${p[1]}">${esc(p[0])}</span>` : '');
+function inboxItemCard(x) {
+  const who = IB_WHO[x.from] || x.from;
+  const via = x.review?.by && x.review.by !== x.from ? ` → ${esc(IB_WHO[x.review.by] || x.review.by)}` : '';
+  const opts = (x.options || []).map(o => `<button class="ib-choice text-left px-3 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50" data-choice="${esc(o.key)}"><b>${esc(o.key)}.</b> ${esc(o.text)}` +
+    (o.pros || o.cons ? `<span class="block text-xs text-slate-500 mt-0.5">${o.pros ? 'Được: ' + esc(o.pros) : ''}${o.pros && o.cons ? ' · ' : ''}${o.cons ? 'Mất: ' + esc(o.cons) : ''}</span>` : '') + '</button>').join('');
+  return `<div class="ib-card bg-white border ${x.blocking === 'stage' ? 'border-rose-200' : 'border-slate-200'} rounded-xl p-4 text-sm text-slate-800 space-y-2" data-id="${esc(x.id)}">
+    <div class="flex flex-wrap items-center gap-2">${ibPill(IB_TYPE[x.type])}${ibPill(IB_BLOCK[x.blocking])}<span class="text-xs text-slate-500">${esc(who)}${via} → bạn · ${esc(x.id)}</span></div>
+    <div class="font-semibold text-base">${esc(x.title)}</div>
+    ${x.context ? `<div class="text-slate-600">${esc(x.context)}</div>` : ''}
+    ${x.refs?.length ? `<div class="text-xs text-slate-500">Liên quan: ${x.refs.map(esc).join(' · ')}</div>` : ''}
+    <div class="bg-slate-50 rounded-lg px-3 py-2"><b>${x.type === 'assumption' ? 'Đang giả định' : 'Đề xuất của ' + esc(who)}:</b> ${esc(x.proposal)}</div>
+    ${x.review?.assessment ? `<div class="bg-indigo-50 rounded-lg px-3 py-2"><b>${esc(IB_WHO[x.review.by] || 'Leader')} nhận định:</b> ${esc(x.review.assessment)}${x.review.recommendation ? `<div class="mt-1"><b>Nên chọn:</b> ${esc(x.review.recommendation)}</div>` : ''}</div>` : ''}
+    ${opts ? `<div class="grid gap-2">${opts}</div>` : ''}
+    <div><button class="ib-choice px-3 py-2 rounded-lg bg-indigo-600 text-white hover:bg-indigo-700" data-choice="proposal">${x.type === 'assumption' ? 'Xác nhận giả định' : 'Đồng ý đề xuất'}</button></div>
+    <div class="flex gap-2 items-end"><label class="sr-only" for="ib-t-${esc(x.id)}">Trả lời khác</label><textarea id="ib-t-${esc(x.id)}" class="ib-text flex-1 rounded-lg border border-slate-300 px-3 py-2" rows="1" placeholder="Hoặc trả lời khác…"></textarea><button class="ib-send px-3 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50">Gửi</button></div>
+  </div>`;
+}
+function inboxCmdCard(c) {
+  return `<div class="ib-card bg-white border border-rose-200 rounded-xl p-4 text-sm text-slate-800 space-y-2" data-cmd="${esc(c.id)}">
+    <div class="flex flex-wrap items-center gap-2">${ibPill(['Chặn tiến độ', 'bg-rose-50 text-rose-700'])}${ibPill(['Lệnh rủi ro', 'bg-amber-100 text-amber-900'])}<span class="text-xs text-slate-500">${esc(c.id)}</span></div>
+    <div class="font-semibold">Agent muốn chạy <code class="bg-slate-100 px-1.5 py-0.5 rounded">${esc(c.command)}</code></div>
+    <div class="text-slate-600">${esc(c.reason)}. Guard đã tạm dừng lệnh này.</div>
+    <div class="flex gap-2 items-end"><label class="sr-only" for="ib-n-${esc(c.id)}">Ghi chú</label><input id="ib-n-${esc(c.id)}" class="ib-note flex-1 rounded-lg border border-slate-300 px-3 py-2" placeholder="Ghi chú (không bắt buộc), vd: dùng migrate thường"></div>
+    <div class="flex flex-wrap gap-2"><button class="ib-cmd px-3 py-2 rounded-lg bg-indigo-600 text-white hover:bg-indigo-700" data-approve="1">Cho phép lần này</button><button class="ib-cmd px-3 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50" data-approve="0">Từ chối</button></div>
+  </div>`;
+}
+// Hiện các việc đang chờ bạn. waiting = quy trình đã tạm dừng: thêm nút Tiếp tục (gộp vào hộp vừa hiện nếu có)
+function showInbox(slug, items, commands, { waiting = false, reason = '' } = {}) {
+  const pend = (items || []).filter(x => x.status === 'escalated');
+  const cmds = (commands || []).filter(c => c.status === 'pending');
+  hideEmpty();
+  st.lastBlock = null;
+  const last = $('messages').lastElementChild;
+  if (waiting && last && last.classList.contains('ib-box') && last.dataset.slug === slug) {
+    last.querySelector('.ib-head').innerHTML = `⏸ <b>Đội đang chờ bạn</b>${reason ? `: ${esc(reason)}` : ''}. Trả lời các mục có nhãn "Chặn tiến độ" rồi bấm Tiếp tục.`;
+    last.insertAdjacentHTML('beforeend', `<div>${resumeBtn(slug)}</div>`);
+    return scrollDown();
+  }
+  if (!pend.length && !cmds.length && !waiting) return;
+  const head = waiting
+    ? `⏸ <b>Đội đang chờ bạn</b>${reason ? `: ${esc(reason)}` : ''}. Trả lời các mục có nhãn "Chặn tiến độ" rồi bấm Tiếp tục.`
+    : `📬 <b>${pend.length + cmds.length} việc cần bạn xem.</b> Mục không chặn: đội vẫn làm tiếp theo đề xuất, bạn trả lời lúc nào cũng được.`;
+  $('messages').insertAdjacentHTML('beforeend', `<div class="ib-box border border-amber-200 bg-amber-50 rounded-xl px-4 py-3 space-y-3" data-slug="${esc(slug)}">
+    <div class="ib-head text-sm text-amber-900">${head}</div>${cmds.map(inboxCmdCard).join('')}${pend.map(inboxItemCard).join('')}${waiting ? `<div>${resumeBtn(slug)}</div>` : ''}</div>`);
+  scrollDown();
+}
+document.addEventListener('click', async e => {
+  const c = e.target.closest('.ib-choice, .ib-send');
+  if (c) {
+    const card = c.closest('.ib-card'), box = c.closest('.ib-box');
+    const text = c.classList.contains('ib-send') ? card.querySelector('.ib-text').value.trim() : '';
+    if (c.classList.contains('ib-send') && !text) return card.querySelector('.ib-text').focus();
+    c.disabled = true;
+    try {
+      const d = await api('/api/inbox/answer', { slug: box.dataset.slug, id: card.dataset.id, choice: c.dataset.choice || null, text });
+      card.outerHTML = `<div class="ib-done bg-white border border-emerald-200 rounded-xl px-4 py-2 text-sm text-emerald-800">✔ ${esc(card.dataset.id)}: ${esc(d.item.answer.text || d.item.answer.choice)}</div>`;
+      save();
+    } catch (err) { c.disabled = false; alert(err.message); }
+    return;
+  }
+  const k = e.target.closest('.ib-cmd');
+  if (k) {
+    const card = k.closest('.ib-card');
+    k.disabled = true;
+    try {
+      const d = await api('/api/inbox/command', { id: card.dataset.cmd, approve: k.dataset.approve === '1', note: card.querySelector('.ib-note').value.trim() });
+      card.outerHTML = `<div class="ib-done bg-white border border-emerald-200 rounded-xl px-4 py-2 text-sm text-emerald-800">✔ ${esc(d.request.id)} <code>${esc(d.request.command)}</code>: ${d.request.status === 'approved' ? 'đã cho phép một lần' : 'đã từ chối'}</div>`;
+      save();
+    } catch (err) { k.disabled = false; alert(err.message); }
+  }
+});
+
 const STAGE_NAME = { scan: 'Leader đọc cấu trúc code', overview: 'BA viết spec tổng quan', report: 'Tester tái hiện lỗi', ba: 'BA phân tích', design: 'Leader thiết kế', build: 'Backend & Frontend xây dựng', integrate: 'Ghép UI + API', test: 'Tester kiểm thử', fixloop: 'Vòng sửa lỗi', deploy: 'DevOps đóng gói Docker', summary: 'Tổng kết' };
 
 function handle(ev) {
@@ -706,6 +785,7 @@ function handle(ev) {
       if (ev.status === 'run') addActivity(ev.agent, '▶ ' + label);
       else if (ev.status === 'done') { addActivity(ev.agent, '✔ Xong: ' + label, 'good'); addDocs(ev.agent, [...(ev.files || []).map(f => `${ev.dir}/${f}`), ...(ev.rootFiles || [])]); }
       else if (ev.status === 'skip') addActivity(ev.agent, '↷ Đã làm xong trước đó: ' + label);
+      else if (ev.status === 'wait') addActivity(ev.agent, '⏸ Chờ bạn trả lời/duyệt: ' + label + (ev.waiting?.length ? ` (${ev.waiting.join(', ')})` : ''), 'error');
       else addActivity(ev.agent, '✖ Chưa xong: ' + label + (ev.missing?.length ? ` (thiếu ${ev.missing.join(', ')})` : ''), 'error');
       break;
     }
@@ -738,6 +818,8 @@ function handle(ev) {
         st.lastSlug = null;
         addNotice(`✅ <b>${st.flow === 'bugfix' ? 'Hoàn thành sửa lỗi' : 'Hoàn thành tính năng'}.</b> Bug: ${b.total || 0} (đã xác nhận sửa ${b.verified || 0}, còn mở ${b.open || 0}).
           Xem <button class="file underline font-medium" data-p="${esc(ev.dir)}/summary.md">summary.md</button> để biết cách chạy thử.`);
+      } else if (ev.status === 'waiting') {
+        showInbox(ev.slug, ev.items, ev.commands, { waiting: true, reason: ev.reason });
       } else if (ev.status === 'review') {
         addNotice(reviewBox(ev.slug, ev.reviewStage, ev.dir, ev.files));
       } else if (ev.status === 'stopped') {
@@ -745,6 +827,9 @@ function handle(ev) {
       } else {
         addNotice(`⚠️ Quy trình dừng: ${esc(ev.error || 'lỗi')}<br>${resumeBtn(ev.slug)}`, 'error');
       }
+      break;
+    case 'inbox':
+      showInbox(ev.slug, ev.items, ev.commands);
       break;
     case 'chat_session':
       st.sessionId = ev.sessionId;
@@ -1601,6 +1686,12 @@ $('btnMenu').onclick = () => { $('sidebar').classList.toggle('hidden'); $('sideb
       else if (info.busy) addActivity(info.busyKind === 'doctor' ? 'doctor' : 'leader', '🔄 Đã kết nối lại, hiển thị tiếp tiến độ…');
       runJob(info.busyKind === 'doctor' ? 'doctor' : 'run', attachUrl(), null);
     }
+    // Mở từ Trung tâm điều hành (nút Tiếp tục): /?resume=<slug> → chạy tiếp quy trình đó
+    const resumeSlug = new URLSearchParams(location.search).get('resume');
+    if (resumeSlug) {
+      history.replaceState(null, '', '/');
+      if (!info.busy && /^[\w.-]+$/.test(resumeSlug)) { hideEmpty(); runJob('run', '/api/run', { mode: 'resume', slug: resumeSlug }); return; }
+    }
     // Vừa thêm dự án có sẵn code (đã tích "phân tích") → tự chạy Leader + BA
     if (sessionStorage.getItem('aidtOnboard')) {
       sessionStorage.removeItem('aidtOnboard');
@@ -1608,6 +1699,14 @@ $('btnMenu').onclick = () => { $('sidebar').classList.toggle('hidden'); $('sideb
     }
     if (!info.busy) {
       const p = await (await fetch('/api/pipeline/latest', { cache: 'no-store' })).json().catch(() => ({}));
+      // Quy trình đang chờ bạn trả lời / duyệt lệnh (hoặc chờ duyệt bước): hiện lại các việc trong hộp việc
+      if (p.slug && ['waiting', 'review'].includes(p.status) && !document.querySelector(`.ib-box[data-slug="${p.slug}"] .btn-resume`)) {
+        try {
+          const ib = await (await fetch('/api/inbox?slug=' + encodeURIComponent(p.slug), { cache: 'no-store' })).json();
+          st.lastSlug = p.slug;
+          showInbox(p.slug, ib.items, ib.commands, { waiting: p.status === 'waiting' });
+        } catch {}
+      }
       if (p.slug && p.status === 'review') {
         st.lastSlug = p.slug;
         hideEmpty();

@@ -34,3 +34,4 @@ Công cụ sẽ giao cho bạn một trong 2 loại việc:
 - Chạy lại toàn bộ test backend. Cập nhật `handoff-backend.md` nếu cách chạy thay đổi.
 - Không sửa bug của frontend, không sửa code frontend. Nếu bản sửa buộc frontend phải đổi theo (đổi contract),
   ghi rõ trong đánh giá ảnh hưởng (`contractChanged: true`, rủi ro `high`) để Leader/Tester biết.
+- Gặp điều chưa rõ hoặc muốn làm khác spec/thiết kế/api-contract: tạo mục trong `inbox/` (câu hỏi gửi BA hoặc Leader, đề xuất gửi Leader, giả định) rồi làm tiếp theo đề xuất của mình. Không lặng lẽ làm khác tài liệu đã duyệt.

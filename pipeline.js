@@ -15,6 +15,8 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const bugsOf = require('./bugs');
+const inboxOf = require('./inbox');
+const approvalsOf = require('./approvals');
 const lessonsOf = require('./lessons');
 const profiles = require('./profile');
 
@@ -34,6 +36,8 @@ const PENDING = new Set(['open', 'reopened', 'assigned', 'fixed']);
 const MIN_DOC_BYTES = 80;
 
 class StageError extends Error {}
+// Bước chưa xong vì agent cần người dùng trả lời / duyệt lệnh: tạm dừng (không phải lỗi), tiếp tục thì làm lại bước đó
+class WaitError extends StageError {}
 
 function slugify(text) {
   const base = String(text)
@@ -51,6 +55,8 @@ module.exports = function createPipeline({
   docReview = 'warn', reviewMinScore = 7, rubricFile = null,
   // Bộ case đánh giá (eval/cases/<id>.json): yêu cầu bắt đầu bằng [eval:<id>] thì Leader chấm từng tiêu chí ở bước summary
   evalDir = null,
+  // Phần mềm có trên máy (capabilities.js), đưa vào prompt
+  machinePrompt = () => '',
   osLabel = { win32: 'Windows', darwin: 'macOS', linux: 'Linux' }[process.platform] || process.platform,
 }) {
   // maxRounds = 0 → không giới hạn số vòng (vẫn có chốt bug bị mở lại quá reopenLimit lần)
@@ -68,6 +74,44 @@ module.exports = function createPipeline({
   const uiOf = f => (f.startsWith('@/') ? f.slice(2) : `@docs/${f.slice(2)}`);
   const statePath = slug => path.join(dirOf(slug), 'pipeline.json');
   const bugs = slug => bugsOf(dirOf(slug));
+  // Hộp việc: câu hỏi / đề xuất lệch thiết kế / giả định (inbox.js) và lệnh rủi ro chờ duyệt (approvals.js, guard.js)
+  const inbox = slug => inboxOf(dirOf(slug));
+  const approvals = approvalsOf(docsDir);
+  const pendingCmds = st => approvals.pending().filter(r => Date.parse(r.requestedAt) >= Date.parse(st.createdAt || 0));
+  const DEVS = ['backend', 'frontend', 'tester', 'devops'];
+  const INBOX_HOW = (st, agent) => {
+    const dir = relDir(st.slug);
+    const toUser = ['ba', 'leader'].includes(agent);
+    return [
+      `# CÂU HỎI, ĐỀ XUẤT, GIẢ ĐỊNH (hộp việc ${dir}/inbox/)`,
+      `Gặp điều chưa rõ, hoặc muốn làm KHÁC tài liệu đã duyệt (spec, thiết kế, api-contract, plan), hoặc phải tự giả định điều người dùng chưa nói: KHÔNG lặng lẽ tự quyết và KHÔNG dừng chờ. Tạo một file mới \`${dir}/inbox/<ID>.json\`, rồi làm tiếp theo đề xuất của bạn.`,
+      `- "type": "question" (yêu cầu/nghiệp vụ chưa rõ → "to": "ba"; kỹ thuật → "to": "leader")${toUser ? ', hoặc "to": "user" khi chỉ người dùng trả lời được' : ''} · "decision" (muốn làm khác thiết kế/contract/plan → "to": "leader"${toUser ? ' hoặc "user"' : ''}) · "assumption" (đang giả định một điều người dùng chưa nói; tự động gửi người dùng xác nhận).`,
+      `- ID: Q-${agent}-001 / D-${agent}-001 / A-${agent}-001 (số tiếp theo sau các file của bạn đã có), tên file trùng ID.`,
+      `- Mẫu: {"id", "type", "from": "${agent}", "to", "title": "<một câu>", "context": "<vì sao hỏi, đang làm gì, ảnh hưởng gì>", "refs": ["spec.md AC-07", "<file code>"], "options": [{"key": "A", "text", "pros", "cons"}], "proposal": "<bạn đề xuất / đang giả định gì để làm tiếp>", "blocking": "none | partial | stage", "status": "open"}`,
+      `- "blocking": none = làm tiếp bình thường · partial = chỉ một phần phải chờ (làm phần khác trước) · stage = cả bước không làm được nếu chưa có câu trả lời (hiếm; ghi rõ lý do trong context rồi kết thúc bước).`,
+      `- Chỉ nêu điều thực sự ảnh hưởng kết quả, không hỏi điều đã có trong tài liệu. Không sửa file mục của agent khác.`,
+    ].join('\n');
+  };
+  // Câu trả lời đã chốt + lệnh rủi ro đã được duyệt/từ chối, đưa vào prompt các bước sau
+  function inboxAnswers(st, agent) {
+    const a = inbox(st.slug).answersFor(agent);
+    const out = [];
+    if (a.lines.length) out.push(`# CÂU TRẢ LỜI ĐÃ CHỐT (theo đúng các câu trả lời này; mục MỚI liên quan tới bạn thì sửa code/tài liệu của bạn cho khớp nếu đang làm khác)\n${a.lines.join('\n')}`);
+    if (DEVS.includes(agent)) {
+      const seen = new Set((st.cmdNotified || {})[agent] || []);
+      const cmds = approvals.list().filter(r => r.status !== 'pending' && Date.parse(r.requestedAt) >= Date.parse(st.createdAt || 0) && !seen.has(r.id) && !(r.status === 'approved' && r.usedAt));
+      if (cmds.length) out.push(`# LỆNH RỦI RO ĐÃ ĐƯỢC NGƯỜI DÙNG XỬ LÝ\n${cmds.map(r => `- ${r.id} \`${r.command}\`: ${r.status === 'approved' ? 'ĐÃ DUYỆT, được chạy đúng lệnh này một lần nếu vẫn cần' : `BỊ TỪ CHỐI${r.note ? ` (${r.note})` : ''}, làm theo hướng khác`}`).join('\n')}`);
+    }
+    return out.join('\n\n');
+  }
+  function markInboxDelivered(st, agent) {
+    inbox(st.slug).answersFor(agent).markDelivered();
+    if (DEVS.includes(agent)) {
+      st.cmdNotified = st.cmdNotified || {};
+      const ids = approvals.list().filter(r => r.status !== 'pending' && Date.parse(r.requestedAt) >= Date.parse(st.createdAt || 0)).map(r => r.id);
+      st.cmdNotified[agent] = [...new Set([...(st.cmdNotified[agent] || []), ...ids])];
+    }
+  }
   // Bài học sau khi sửa bug (docs/lessons/BE-xxx.json, FE-xxx.json), dùng chung mọi tính năng
   const lessons = lessonsOf(workspace, docsDir);
   const lessonBlock = (owners, opts) => {
@@ -360,6 +404,15 @@ module.exports = function createPipeline({
       try { lessons.render(); } catch {}
     }
     b.render();
+    // Hộp việc: file của agent này sai định dạng; bước xử lý hộp việc thì không còn mục "open" gửi vai đó
+    const ib = inbox(st.slug), ibr = ib.read();
+    problems.push(...ibr.problems.filter(p => opts.inboxRole || p.includes(`-${agent}-`)).map(p => `Mục hộp việc sai định dạng: ${p}`));
+    for (const it of ibr.items) if (it.from === agent && DEVS.includes(agent) && it.type !== 'assumption' && it.to === 'user') problems.push(`inbox/${it.id}.json: ${LABEL[agent]} gửi câu hỏi/đề xuất cho BA ("to": "ba") hoặc Leader ("to": "leader"), không gửi thẳng người dùng`);
+    if (opts.inboxRole) {
+      const left = ib.openFor(opts.inboxRole);
+      if (left.length) problems.push(`Còn mục gửi ${LABEL[opts.inboxRole]} chưa xử lý ("status" vẫn "open"): ${left.map(x => x.id).join(', ')}. Mỗi mục phải "answered" (tự quyết) hoặc "escalated" (chuyển người dùng, kèm "review")`);
+    }
+    try { ib.render(); } catch {}
     if (opts.gate?.length && gate !== 'off' && !problems.length) {
       const gp = await runGates(ctx, st, opts.gate);
       if (gp.length && gate === 'warn') {
@@ -393,8 +446,11 @@ module.exports = function createPipeline({
       `Tài liệu của đội (spec, thiết kế, bug, test, bài học, tổng quan) nằm NGOÀI thư mục dự án, ở \`${D}/\`, để không bị commit vào git dự án. Trong CLAUDE.md và vai trò, "docs/..." nghĩa là \`${D}/...\`. KHÔNG tạo docs/features, docs/lessons, docs/overview trong thư mục dự án; code, test code và cấu hình vẫn ở thư mục dự án.`,
       '',
       profiles.promptBlock(prof(), agent),
+      machinePrompt(),
       '',
       overviewHint(st),
+      INBOX_HOW(st, agent),
+      inboxAnswers(st, agent),
       st.resumed ? '\n(TIẾP TỤC) Lần trước bước này bị gián đoạn. Kiểm tra những gì đã có rồi làm nốt, không làm lại từ đầu.\n' : '',
       st.reviewNote?.[key] ? `\n# GÓP Ý CỦA NGƯỜI DUYỆT (ưu tiên cao nhất)\nNgười dùng đã xem kết quả bước này và yêu cầu sửa lại theo góp ý dưới đây. Cập nhật tài liệu đã có theo góp ý, giữ nguyên phần đúng, rồi rà lại cho nhất quán:\n${st.reviewNote[key]}\n` : '',
       body,
@@ -421,6 +477,7 @@ module.exports = function createPipeline({
     }
     const startedAt = Date.now();
     let prompt = buildPrompt(st, agent, key, body);
+    markInboxDelivered(st, agent);
     for (let attempt = 0; ; attempt++) {
       const r = await ctx.runAgent({ agent, sessionId: st.sessions[agent], prompt, extraArgs: ['--disallowedTools', 'Task'] });
       if (r.sessionId) st.sessions[agent] = r.sessionId;
@@ -428,9 +485,23 @@ module.exports = function createPipeline({
       if (r.model) { st.models = st.models || {}; st.models[agent] = r.model; }
       save(st);
       if (r.stopped) { finish('error'); throw new StageError('Đã dừng theo yêu cầu'); }
+      // Hết ngân sách trong ngày (DAILY_BUDGET_USD): tạm dừng chờ bạn; bấm Tiếp tục = chạy vượt ngân sách
+      if (r.budget) {
+        st.pausedFor = 'budget';
+        save(st);
+        finish('wait', { waiting: ['ngân sách'] });
+        throw new WaitError(`Đã dùng $${r.budget.spent.toFixed(2)} / ngân sách $${r.budget.limit} hôm nay của dự án. Bấm Tiếp tục nếu muốn chạy vượt ngân sách, hoặc tăng DAILY_BUDGET_USD trong .env`);
+      }
       if (!r.ok) { finish('error'); throw new StageError(`${LABEL[agent]} dừng giữa chừng ở bước "${title}"`); }
       const problems = await verify(ctx, st, agent, key, expect, opts, startedAt);
       if (!problems.length) break;
+      // Agent bị chặn vì cần người dùng (lệnh rủi ro chờ duyệt, câu hỏi chặn cả bước): tạm dừng, không trả lại agent cho tốn token
+      const waitCmd = approvals.since(startedAt - 1000).filter(x => x.status === 'pending');
+      const waitQ = inbox(st.slug).list().filter(x => x.from === agent && x.blocking === 'stage' && x.status !== 'answered');
+      if (waitCmd.length || waitQ.length) {
+        finish('wait', { waiting: [...waitCmd.map(c => c.id), ...waitQ.map(q => q.id)] });
+        throw new WaitError(`${LABEL[agent]} cần bạn ${waitCmd.length ? 'duyệt lệnh' : 'trả lời'} trước khi làm nốt bước "${title}" (${[...waitCmd.map(c => c.id), ...waitQ.map(q => q.id)].join(', ')})`);
+      }
       if (attempt >= gateRetries) {
         finish('error', { missing: problems.map(p => p.split('\n')[0]) });
         throw new StageError(`${LABEL[agent]} chưa đạt kiểm tra tự động ở bước "${title}": ${problems.map(p => p.split('\n')[0]).join(' · ')}`);
@@ -692,7 +763,69 @@ module.exports = function createPipeline({
     },
   };
 
+  // ---------- hộp việc sau mỗi bước: BA/Leader xử lý mục gửi họ, phần vượt thẩm quyền chuyển người dùng ----------
+  const ITEM_LINE = x => `  - ${x.id} [${x.type}, từ ${x.from}${x.blocking !== 'none' ? `, chặn: ${x.blocking}` : ''}] ${x.title} · đề xuất: ${String(x.proposal || '').slice(0, 200)}`;
+  const TRIAGE = {
+    leader: (dir, open) => `XỬ LÝ HỘP VIỆC. Các mục trong ${dir}/inbox/ đang gửi bạn ("to": "leader", "status": "open"):\n${open.map(ITEM_LINE).join('\n')}\n` +
+      `Với TỪNG mục: đọc file JSON, đối chiếu system-design.md, db-design.md, api-contract.md, plan.md, spec.md và code liên quan.\n` +
+      `- TRONG thẩm quyền của bạn (chi tiết kỹ thuật; không đổi phạm vi hay tiêu chí chấp nhận; không thêm hạ tầng/dịch vụ; không ảnh hưởng dữ liệu đang có; không phát sinh chi phí; không vấn đề bảo mật; không trái điều người dùng đã duyệt) → TỰ QUYẾT: điền "answer": {"by": "leader", "choice": "<key nếu có>", "text": "<quyết định + lý do ngắn>"}, "status": "answered". Quyết định làm đổi thiết kế thì cập nhật tài liệu tương ứng cho khớp.\n` +
+      `- VƯỢT thẩm quyền → CHUYỂN NGƯỜI DÙNG: điền "review": {"by": "leader", "assessment": "<được gì, mất gì, viết cho người không đọc code>", "recommendation": "<phương án bạn đề xuất>", "escalateReason": "scope | infra | data | cost | security | conflict | business"}, "status": "escalated". Chưa có "options" thì thêm 2–3 phương án (key A, B, C) kèm pros/cons.\n` +
+      `- Câu hỏi nghiệp vụ/spec gửi nhầm cho bạn → đổi "to": "ba", giữ "status": "open".\n` +
+      `Không sửa code, không tạo mục mới. Kết thúc bằng tóm tắt: mục nào tự quyết (quyết gì), mục nào chuyển người dùng (vì sao).`,
+    ba: (dir, open) => `XỬ LÝ HỘP VIỆC. Các mục trong ${dir}/inbox/ đang gửi bạn ("to": "ba", "status": "open"):\n${open.map(ITEM_LINE).join('\n')}\n` +
+      `Với TỪNG mục: đọc file JSON, đối chiếu task.md, spec.md, tài liệu tổng quan dự án và ảnh/tệp người dùng gửi.\n` +
+      `- Trả lời được từ yêu cầu và tài liệu, hoặc là chi tiết nhỏ có cách làm thông dụng không trái spec → TỰ TRẢ LỜI: "answer": {"by": "ba", "choice": "<key nếu có>", "text": "<câu trả lời + căn cứ>"}, "status": "answered", và bổ sung spec.md (AC, rule, edge case) cho rõ.\n` +
+      `- Quy tắc nghiệp vụ người dùng chưa nói mà ảnh hưởng điều người dùng cuối thấy, hoặc đổi phạm vi → CHUYỂN NGƯỜI DÙNG: "review": {"by": "ba", "assessment": "<vì sao cần người dùng quyết>", "recommendation": "<đề xuất của bạn>", "escalateReason": "business | scope"}, "status": "escalated"; thêm 2–3 phương án nếu chưa có.\n` +
+      `- Câu hỏi kỹ thuật gửi nhầm → đổi "to": "leader", giữ "status": "open".\n` +
+      `Không sửa code. Kết thúc bằng tóm tắt: mục nào tự trả lời, mục nào chuyển người dùng.`,
+  };
+  const itemView = x => ({ id: x.id, type: x.type, from: x.from, to: x.to, title: x.title, context: x.context || '', refs: x.refs || [],
+    options: Array.isArray(x.options) ? x.options : [], proposal: x.proposal || '', blocking: x.blocking, review: x.review || null, status: x.status, answer: x.answer || null });
+  // Trả về true khi có việc CHẶN đang chờ người dùng (câu hỏi "blocking": "stage" hoặc lệnh rủi ro chờ duyệt)
+  async function handleInbox(ctx, st) {
+    const ib = inbox(st.slug);
+    ib.autoEscalate();
+    for (let pass = 0; pass < 2; pass++) {
+      let ran = false;
+      for (const role of ['ba', 'leader']) {
+        const open = ib.openFor(role);
+        if (!open.length) continue;
+        st.inboxRuns = (st.inboxRuns || 0) + 1;
+        save(st);
+        ran = true;
+        await runStage(ctx, st, role, `inbox${st.inboxRuns}`, `Xử lý ${open.length} câu hỏi/đề xuất gửi ${LABEL[role]}`,
+          TRIAGE[role](relDir(st.slug), open), [], { inboxRole: role });
+      }
+      if (!ran) break;
+    }
+    ib.render();
+    const items = ib.forUser(), cmds = pendingCmds(st);
+    if (items.length || cmds.length) ctx.send({ type: 'inbox', slug: st.slug, dir: uiDir(st.slug), items: items.map(itemView), commands: cmds });
+    return ib.blockingForUser().length > 0 || cmds.length > 0;
+  }
+  // Hộp việc của một tính năng cho giao diện / API
+  function inboxView(slug) {
+    const st = load(slug);
+    if (!st) return null;
+    const ib = inbox(slug);
+    return { slug, status: st.status, items: ib.list().map(itemView), commands: approvals.list().filter(r => Date.parse(r.requestedAt) >= Date.parse(st.createdAt || 0)) };
+  }
+  const pause = (ctx, st, reason) => {
+    st.status = 'waiting';
+    st.awaitingInput = true;
+    save(st);
+    const v = inboxView(st.slug);
+    ctx.send({ type: 'pipeline_end', status: 'waiting', slug: st.slug, dir: uiDir(st.slug), reason,
+      items: v.items.filter(x => x.status === 'escalated'), commands: v.commands.filter(r => r.status === 'pending') });
+  };
+
   async function execute(ctx, st) {
+    if (st.awaitingInput) {
+      st.awaitingInput = false;
+      const left = inbox(st.slug).blockingForUser().length + pendingCmds(st).length;
+      ctx.send({ type: 'note', agent: 'leader', tone: left ? 'error' : 'good', text: left ? `▶ Chạy tiếp dù còn ${left} việc chặn chưa trả lời: agent sẽ làm theo đề xuất/giả định của mình.` : '✅ Đã có câu trả lời, chạy tiếp.' });
+      save(st);
+    }
     // Đang chờ duyệt: tiếp tục = duyệt (đi bước sau); có góp ý (reviseNote) = làm lại bước đó theo góp ý rồi dừng duyệt lại
     if (st.awaitingReview) {
       const s = st.awaitingReview;
@@ -720,6 +853,7 @@ module.exports = function createPipeline({
         await STEP[st.stage](ctx, st);
         st.resumed = false;
         const done = STAGES[i];
+        const blocked = await handleInbox(ctx, st);
         if (reviewGate.includes(done) && !st.approved?.[done] && i + 1 < STAGES.length) {
           st.awaitingReview = done;
           st.stage = STAGES[i + 1];
@@ -729,6 +863,11 @@ module.exports = function createPipeline({
           ctx.send({ type: 'pipeline_end', status: 'review', slug: st.slug, dir: uiDir(st.slug), reviewStage: done, files });
           return;
         }
+        if (blocked && i + 1 < STAGES.length) {
+          st.stage = STAGES[i + 1];
+          pause(ctx, st, `Có việc chặn cần bạn trả lời/duyệt trước bước tiếp theo`);
+          return;
+        }
       }
       st.status = 'done';
       st.stage = 'done';
@@ -736,6 +875,13 @@ module.exports = function createPipeline({
       if (ctx.checkpoint) ctx.checkpoint(`xong tính năng · ${st.slug}`);
       ctx.send({ type: 'pipeline_end', status: 'done', slug: st.slug, dir: uiDir(st.slug), bugs: bugCount(st.slug) });
     } catch (e) {
+      // Agent cần người dùng trả lời / duyệt lệnh: Leader/BA xử lý hộp việc trước, rồi tạm dừng chờ bạn (bước đó làm lại khi tiếp tục)
+      if (e instanceof WaitError && !ctx.stopped()) {
+        try { await handleInbox(ctx, st); } catch (e2) { ctx.send({ type: 'note', agent: 'leader', tone: 'error', text: `Chưa xử lý xong hộp việc: ${e2.message}` }); }
+        st.resumed = true;
+        pause(ctx, st, e.message);
+        return;
+      }
       st.status = ctx.stopped() ? 'stopped' : 'error';
       st.error = e.message;
       st.resumed = false;
@@ -774,5 +920,5 @@ module.exports = function createPipeline({
     ctx.send({ type: 'docker_changed' });
   }
 
-  return { create, load, latest, list, execute, parseBugs, runDevops, STAGES, FLOWS, OVERVIEW_FILES, workspace, docsDir };
+  return { create, load, latest, list, execute, parseBugs, runDevops, STAGES, FLOWS, OVERVIEW_FILES, workspace, docsDir, inbox, inboxView, approvals };
 };

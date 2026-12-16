@@ -86,6 +86,16 @@ Tên file trùng id: `bugs/BUG-001.json`, `bugs/BUG-002.json`... Nội dung (UTF
 - **`bugs.md` do công cụ tự sinh từ các file JSON để người dùng đọc. Không sửa `bugs.md`.**
 - Sau mỗi bước công cụ kiểm tra lại: JSON sai định dạng, status/assignee sai sẽ bị trả về để sửa.
 
+## Câu hỏi, đề xuất, giả định: hộp việc `docs/features/<slug>/inbox/` (công cụ đọc tự động)
+Người dùng theo dõi và quyết qua hộp việc này, nên **mọi điều chưa rõ hoặc làm khác tài liệu đã duyệt phải nằm ở đây**, không giấu trong code hay tóm tắt.
+- Mỗi mục một file JSON `inbox/<ID>.json`, ID = `Q-<agent>-001` (câu hỏi), `D-<agent>-001` (đề xuất / quyết định kỹ thuật, lệch thiết kế), `A-<agent>-001` (giả định tự đặt ra).
+- Mẫu: `{"id", "type": "question|decision|assumption", "from", "to": "ba|leader|user", "title", "context", "refs": [], "options": [{"key","text","pros","cons"}], "proposal", "blocking": "none|partial|stage", "status": "open"}`.
+- **Không dừng chờ**: ghi mục rồi làm tiếp theo `proposal`. Chỉ `"blocking": "stage"` khi cả bước không làm được.
+- Câu hỏi nghiệp vụ/spec gửi **BA**; kỹ thuật và đề xuất lệch thiết kế gửi **Leader**. Backend/Frontend/Tester/DevOps không gửi thẳng người dùng. Giả định tự động gửi người dùng xác nhận.
+- **Leader / BA** xử lý mục gửi mình (công cụ giao sau mỗi bước): trong thẩm quyền thì tự quyết (`answer`, `"status": "answered"`) và cập nhật tài liệu; vượt thẩm quyền (đổi phạm vi, hạ tầng, dữ liệu đang có, chi phí, bảo mật, trái điều đã duyệt, quy tắc nghiệp vụ chưa có) thì chuyển người dùng (`review` + `"status": "escalated"`).
+- Câu trả lời đã chốt được ghi trong nhiệm vụ các bước sau: làm đúng theo đó. `inbox.md` do công cụ tự sinh (**không sửa**).
+- Lệnh rủi ro (xoá/dựng lại database, xoá volume Docker, SQL DROP/TRUNCATE) bị guard tạm dừng để người dùng duyệt (`[AI Dev Team guard] Cần duyệt`): không tìm cách khác làm việc tương đương; làm phần khác hoặc kết thúc bước, công cụ sẽ hỏi người dùng.
+
 ## Cấu trúc thư mục khi dự án còn trống
 ```
 backend/    ← API (mặc định Node.js + Express + MySQL 8, trừ khi task/thiết kế yêu cầu khác)

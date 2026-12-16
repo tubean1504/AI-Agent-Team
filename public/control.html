@@ -1,0 +1,350 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trung tâm điều hành · AI Dev Team</title>
+<style>
+:root{--bg:#f5f7fb;--card:#fff;--line:#e3e8f0;--soft:#eef1f6;--ink:#1d2638;--muted:#5f6c80;--body:#4a566b;--pri:#5048e5;--pri2:#3f38c4;--side:#111a2d}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+a{color:#4a42d6}a:hover{color:#3730b8}
+button,input,textarea,select{font:inherit}
+code{font-size:12.5px;background:#f1f3f8;padding:1px 6px;border-radius:5px}
+.app{min-height:100vh;display:flex;flex-wrap:wrap}
+.side{flex:1 1 220px;max-width:248px;background:var(--side);color:#c3cde0;padding:20px 14px;display:flex;flex-direction:column;gap:18px}
+.brand{display:flex;align-items:center;gap:10px;padding:0 8px;color:#fff;font-weight:700;font-size:15px}
+.logo{width:32px;height:32px;border-radius:10px;background:var(--pri);display:grid;place-items:center;font-size:13px}
+.proj{border:1px solid #2b3956;background:#18233b;border-radius:11px;padding:10px 12px}
+.proj small{display:block;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:#93a1bb}
+.proj b{display:block;color:#fff;margin-top:4px}
+.proj .st{display:flex;align-items:center;gap:6px;font-size:12px;margin-top:6px;color:#aab6cc}
+.dot{width:8px;height:8px;border-radius:50%;display:inline-block;background:#a7b1c2;flex-shrink:0}
+.nav{display:flex;flex-direction:column;gap:2px}
+.nav a{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:9px;color:#c3cde0;text-decoration:none}
+.nav a:hover,.nav a.on{background:#223050;color:#fff}
+.nav .cnt{margin-left:auto;background:#f0a33a;color:#1d1405;border-radius:999px;font-size:11px;font-weight:700;padding:1px 8px}
+.nav hr{border:0;border-top:1px solid #26324b;margin:10px 0}
+.main{flex:999 1 560px;min-width:0;padding:24px 28px 40px;display:flex;flex-direction:column;gap:20px}
+.top{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-end;gap:12px}
+.crumb{font-size:13px;color:var(--muted)}
+h1{margin:4px 0 0;font-size:26px;letter-spacing:-.4px}
+h2{margin:0;font-size:17px}h3{margin:0;font-size:15px}
+.row{display:flex;flex-wrap:wrap;gap:20px;align-items:flex-start}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px 20px}
+.btn{font-size:13px;font-weight:600;border-radius:10px;padding:0 16px;min-height:44px;border:1px solid #d5dbe5;background:#fff;color:var(--ink);cursor:pointer;display:inline-flex;align-items:center;text-decoration:none}
+.btn:hover{background:#f7f8fb}.btn:disabled{opacity:.5;cursor:default}
+.btn.p{background:var(--pri);border-color:var(--pri);color:#fff}.btn.p:hover{background:var(--pri2)}
+.btn.sm{min-height:36px;padding:0 12px}
+.chip{font-size:13px;font-weight:600;border-radius:999px;padding:0 14px;min-height:36px;border:1px solid #d5dbe5;background:#fff;color:#3d4a60;cursor:pointer;display:inline-flex;align-items:center;gap:8px;text-decoration:none}
+.chip.on{background:var(--ink);border-color:var(--ink);color:#fff}
+.pill{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:2px 10px;font-size:12px;font-weight:600;white-space:nowrap}
+.p-blue{background:#e8f1fd;color:#1f5fae}.p-amber{background:#fff3df;color:#8a5200}.p-green{background:#e9f8f1;color:#11845b}.p-red{background:#fff0f1;color:#b4232f}.p-gray{background:var(--soft);color:#3d4a60}.p-violet{background:#f1f0ff;color:#4a42d6}.p-teal{background:#e5f6f6;color:#126b6b}
+.muted{color:var(--muted);font-size:13px}.small{font-size:12px;color:var(--muted)}
+.steps{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:10px}
+.steps li{flex:1 1 110px;min-width:0}
+.bar{height:5px;border-radius:5px;background:#e3e8f0}
+.item{border:1px solid var(--line);border-radius:12px;padding:14px 16px;display:flex;flex-direction:column;gap:8px}
+.item.block{border-color:#f3c7cc;background:#fffafa}
+.box{font-size:13px;background:#f5f6fa;border-radius:9px;padding:9px 12px}
+.acts{display:flex;flex-wrap:wrap;gap:8px}
+.agent{display:block;text-decoration:none;color:inherit;border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+.agent:hover{border-color:#c9c6ff;background:#fafaff}
+.av{width:30px;height:30px;border-radius:8px;display:grid;place-items:center;font-weight:700;font-size:12px;flex-shrink:0}
+.t{border-collapse:separate;border-spacing:0;width:100%}
+.t th,.t td{border-bottom:1px solid #eef1f6;padding:9px 10px;text-align:left;font-size:13px;vertical-align:top}
+.t th{color:var(--muted);font-weight:600;font-size:12px;background:#f8f9fc}
+.t tbody tr:last-child td{border-bottom:0}
+.list a{display:block;text-decoration:none;color:inherit;border-radius:10px;padding:12px}
+.list a:hover{background:#f7f8fb}.list a.on{background:#f1f0ff;box-shadow:inset 3px 0 var(--pri)}
+.sec{font-size:12px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;margin:0}
+.tl{list-style:none;margin:0;padding:0}
+.tl li{display:flex;gap:12px;padding:10px 0;border-bottom:1px solid #eef1f6}
+.tl li:last-child{border-bottom:0}
+.tl .tm{width:44px;flex-shrink:0;color:var(--muted);font-size:13px}
+.tl .dot{margin-top:6px}
+textarea,input[type=text]{width:100%;border:1px solid #d5dbe5;border-radius:10px;padding:10px 12px;font-size:14px;background:#fff}
+.empty{color:var(--muted);font-size:13px;padding:8px 0}
+.meter{height:8px;border-radius:8px;background:var(--soft);overflow:hidden}.meter>div{height:8px;background:var(--pri)}
+.kv{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 16px;font-size:13px}.kv span:nth-child(even){text-align:right}
+.err{color:#b4232f;font-size:13px}
+.scroll{overflow-x:auto}
+@media (max-width:760px){.side{max-width:none}.main{padding:16px}}
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="side">
+    <div class="brand"><div class="logo">AI</div>AI Dev Team</div>
+    <div class="proj"><small>Dự án</small><b id="projName">…</b><div class="st"><span class="dot" id="projDot"></span><span id="projState">…</span></div></div>
+    <nav class="nav" aria-label="Điều hướng">
+      <a href="#overview" data-v="overview">Tổng quan</a>
+      <a href="#inbox" data-v="inbox">Cần bạn xử lý <span class="cnt" id="navCnt" hidden>0</span></a>
+      <a href="#agent/backend" data-v="agent">Hoạt động agent</a>
+      <hr>
+      <a href="/">Trò chuyện với đội</a>
+      <a href="/agent" target="_blank" rel="noopener">Lịch sử thay đổi của agent</a>
+    </nav>
+  </aside>
+  <main class="main" id="main"><p class="muted">Đang tải…</p></main>
+</div>
+<script>
+'use strict';
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const AG = { ba: ['BA', 'BA', '#fff3df', '#8a5200'], leader: ['Leader', 'LD', '#eceaff', '#3f38c4'], backend: ['Backend', 'BE', '#e6f6ef', '#11845b'],
+  frontend: ['Frontend', 'FE', '#e8f1fd', '#1f5fae'], tester: ['Tester', 'QA', '#fdecef', '#a3273a'], devops: ['DevOps', 'DO', '#e5f6f6', '#126b6b'], user: ['bạn', 'B', '#eef1f6', '#3d4a60'] };
+const agName = k => (AG[k] ? AG[k][0] : k);
+const av = k => `<span class="av" style="background:${AG[k]?.[2] || '#eef1f6'};color:${AG[k]?.[3] || '#3d4a60'}">${esc(AG[k]?.[1] || '?')}</span>`;
+const STATE = { run: ['Đang làm', 'p-blue', '#2f7fd6'], wait: ['Chờ bạn', 'p-amber', '#d88a12'], done: ['Xong', 'p-green', '#16a36a'], error: ['Có lỗi', 'p-red', '#d23b48'], idle: ['Chờ việc', 'p-gray', '#a7b1c2'] };
+const stPill = s => { const v = STATE[s] || STATE.idle; return `<span class="pill ${v[1]}">${v[0]}</span>`; };
+const FEAT = { running: ['Đang chạy', 'p-blue'], waiting: ['Đang chờ bạn', 'p-amber'], review: ['Chờ bạn duyệt', 'p-amber'], done: ['Hoàn thành', 'p-green'], error: ['Dừng vì lỗi', 'p-red'], stopped: ['Đã dừng', 'p-gray'], new: ['Mới tạo', 'p-gray'] };
+const STAGE = { report: 'Tester tái hiện lỗi', scan: 'Leader đọc code', overview: 'BA viết spec tổng quan', ba: 'BA phân tích', design: 'Leader thiết kế', build: 'Xây dựng',
+  integrate: 'Ghép API', test: 'Kiểm thử', fixloop: 'Sửa lỗi', deploy: 'Docker', summary: 'Tổng kết' };
+const TYPE = { question: ['Câu hỏi', 'p-violet'], decision: ['Quyết định kỹ thuật', 'p-blue'], assumption: ['Giả định', 'p-gray'] };
+const BLOCK = { stage: ['Chặn tiến độ', 'p-red'], partial: ['Chặn 1 phần việc', 'p-amber'] };
+const KIND = { edit: '#5048e5', cmd: '#d88a12', read: '#a7b1c2', stage: '#2f7fd6', note: '#2f7fd6', error: '#d23b48', wait: '#d23b48', plan: '#16a36a', web: '#126b6b', browser: '#126b6b', tool: '#a7b1c2' };
+const pill = p => (p ? `<span class="pill ${p[1]}">${esc(p[0])}</span>` : '');
+const hm = t => (t ? new Date(t).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }) : '');
+const ago = t => { if (!t) return ''; const m = Math.round((Date.now() - new Date(t).getTime()) / 60000); return m < 1 ? 'vừa xong' : m < 60 ? `${m} phút trước` : m < 1440 ? `${Math.round(m / 60)} giờ trước` : new Date(t).toLocaleDateString('vi-VN'); };
+const dur = (a, b) => { const m = Math.max(0, Math.round((new Date(b || Date.now()) - new Date(a)) / 60000)); return m < 60 ? `${m} phút` : `${Math.floor(m / 60)} giờ ${m % 60} phút`; };
+const usd = n => '$' + (Number(n) || 0).toFixed(2).replace('.', ',');
+const ktok = n => (n >= 1000 ? Math.round(n / 1000) + 'k' : String(n || 0));
+async function getJSON(u) { const r = await fetch(u, { cache: 'no-store' }); if (r.status === 401) { location.href = '/login'; throw new Error('401'); } const d = await r.json(); if (!r.ok) throw new Error(d.error || 'Lỗi'); return d; }
+async function post(u, body) { const r = await fetch(u, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) }); const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || 'Có lỗi xảy ra'); return d; }
+
+const S = { view: 'overview', agent: 'backend', slug: localStorage.getItem('ctlSlug') || '', sel: null, filter: 'all', tl: 'all', ov: null, ib: null, ag: null, lastHtml: '' };
+
+function route() {
+  const h = location.hash.replace(/^#/, '').split('/');
+  S.view = ['inbox', 'agent'].includes(h[0]) ? h[0] : 'overview';
+  if (S.view === 'agent' && AG[h[1]] && h[1] !== 'user') S.agent = h[1];
+  if (S.view === 'inbox' && h[1]) S.sel = decodeURIComponent(h.slice(1).join('/'));
+  document.querySelectorAll('.nav a[data-v]').forEach(a => a.classList.toggle('on', a.dataset.v === S.view));
+  refresh(true);
+}
+
+let busyLoad = false;
+async function refresh(force) {
+  if (busyLoad) return;
+  const ae = document.activeElement;
+  if (!force && ae && ['TEXTAREA', 'INPUT', 'SELECT'].includes(ae.tagName) && $('#main').contains(ae)) return; // đang gõ: không vẽ lại
+  busyLoad = true;
+  try {
+    S.ov = await getJSON('/api/control' + (S.slug ? '?slug=' + encodeURIComponent(S.slug) : ''));
+    if (!S.slug && S.ov.feature) S.slug = S.ov.feature.slug;
+    if (S.view === 'inbox') S.ib = await getJSON('/api/inbox?all=1');
+    if (S.view === 'agent') S.ag = await getJSON(`/api/control/agent?agent=${S.agent}` + (S.slug ? '&slug=' + encodeURIComponent(S.slug) : ''));
+    side();
+    const html = S.view === 'inbox' ? vInbox() : S.view === 'agent' ? vAgent() : vOverview();
+    if (force || html !== S.lastHtml) { $('#main').innerHTML = html; S.lastHtml = html; }
+  } catch (e) { if (e.message !== '401') $('#main').innerHTML = `<p class="err">Không tải được dữ liệu: ${esc(e.message)}</p>`; }
+  busyLoad = false;
+}
+
+function side() {
+  const o = S.ov;
+  $('#projName').textContent = o.project?.name || 'Dự án';
+  const f = o.feature;
+  const running = o.busy && o.busyKind === 'run';
+  $('#projDot').style.background = running ? '#3ccf8e' : f?.status === 'waiting' || f?.status === 'review' ? '#f0a33a' : '#a7b1c2';
+  $('#projState').textContent = running ? 'Đội đang làm việc' : f?.status === 'waiting' || f?.status === 'review' ? 'Đang chờ bạn' : 'Không có việc đang chạy';
+  const n = (o.inbox.items.length || 0) + (o.inbox.commands.length || 0);
+  $('#navCnt').hidden = !n; $('#navCnt').textContent = n;
+}
+
+function header(crumb, title) {
+  const o = S.ov, f = o.feature;
+  const opts = o.features.map(x => `<option value="${esc(x.slug)}" ${x.slug === S.slug ? 'selected' : ''}>${esc(x.task.slice(0, 70))}</option>`).join('');
+  const canResume = f && ['waiting', 'review', 'error', 'stopped'].includes(f.status) && !o.busy;
+  return `<header class="top"><div><div class="crumb">${esc(o.project?.name || '')} / ${esc(crumb)}</div><h1>${esc(title)}</h1></div>
+    <div class="acts" style="align-items:center">
+      ${o.features.length ? `<label class="small" for="featSel">Tính năng</label><select id="featSel" class="btn sm" style="max-width:280px">${opts}</select>` : ''}
+      ${o.busy ? `<button class="btn" id="btnStop">Dừng</button>` : ''}
+      ${canResume ? `<a class="btn" href="/?resume=${encodeURIComponent(f.slug)}">${f.status === 'review' ? 'Duyệt và chạy tiếp' : 'Tiếp tục'}</a>` : ''}
+      <a class="btn p" href="/">+ Yêu cầu mới</a>
+    </div></header>`;
+}
+
+// ---------- thẻ việc chờ bạn ----------
+function itemCard(x, compact) {
+  const via = x.review?.by && x.review.by !== x.from ? ` → ${agName(x.review.by)}` : '';
+  const opts = (x.options || []).map(o => `<button class="btn sm ib-ans" data-slug="${esc(x.slug)}" data-id="${esc(x.id)}" data-choice="${esc(o.key)}">${esc(o.key)}. ${esc(String(o.text).slice(0, 60))}</button>`).join('');
+  return `<article class="item ${x.blocking === 'stage' ? 'block' : ''}">
+    <div class="acts" style="align-items:center">${pill(BLOCK[x.blocking])}${pill(TYPE[x.type])}<span class="small">${esc(agName(x.from))}${via} → bạn · ${esc(x.id)}</span></div>
+    <h3>${esc(x.title)}</h3>
+    ${x.context && !compact ? `<p class="muted" style="margin:0">${esc(x.context)}</p>` : ''}
+    <div class="box"><b>${x.type === 'assumption' ? 'Đang giả định' : esc(agName(x.from)) + ' đề xuất'}:</b> ${esc(x.proposal)}</div>
+    ${x.review?.assessment ? `<div class="box"><b>${esc(agName(x.review.by || 'leader'))} nhận định:</b> ${esc(x.review.assessment)}${x.review.recommendation ? ` <b>Nên chọn:</b> ${esc(x.review.recommendation)}` : ''}</div>` : ''}
+    <div class="acts"><button class="btn p ib-ans" data-slug="${esc(x.slug)}" data-id="${esc(x.id)}" data-choice="proposal">${x.type === 'assumption' ? 'Xác nhận' : 'Đồng ý đề xuất'}</button>${opts}
+      <a class="btn" href="#inbox/${encodeURIComponent(x.slug + '|' + x.id)}">${compact ? 'Trả lời khác' : 'Chi tiết'}</a></div>
+  </article>`;
+}
+function cmdCard(c) {
+  return `<article class="item block">
+    <div class="acts" style="align-items:center">${pill(BLOCK.stage)}${pill(['Lệnh rủi ro', 'p-amber'])}<span class="small">${esc(c.id)} · ${ago(c.requestedAt)}</span></div>
+    <h3>Agent muốn chạy <code>${esc(c.command)}</code></h3>
+    <p class="muted" style="margin:0">${esc(c.reason)}. Guard đã tạm dừng lệnh này.</p>
+    <div class="acts"><button class="btn p ib-cmd" data-id="${esc(c.id)}" data-approve="1">Cho phép lần này</button><button class="btn ib-cmd" data-id="${esc(c.id)}" data-approve="0">Từ chối</button></div>
+  </article>`;
+}
+
+// ---------- Tổng quan ----------
+function vOverview() {
+  const o = S.ov, f = o.feature;
+  let feat = `<section class="card"><p class="muted" style="margin:0">Chưa có tính năng nào. Bấm <b>+ Yêu cầu mới</b> để giao việc cho đội.</p></section>`;
+  if (f) {
+    const steps = f.stages.map(s => {
+      const c = s.state === 'done' ? '#16a36a' : s.state === 'run' ? '#5048e5' : s.state === 'wait' ? '#f0a33a' : s.state === 'error' ? '#d23b48' : '#e3e8f0';
+      const sub = s.state === 'done' ? 'Xong' : s.state === 'run' ? (s.key === 'fixloop' && f.round ? `Vòng ${f.round}` : 'Đang làm') : s.state === 'wait' ? 'Chờ bạn' : s.state === 'error' ? 'Có lỗi' : s.state === 'stopped' ? 'Đã dừng' : 'Chờ';
+      return `<li><div class="bar" style="background:${c}"></div><div style="font-size:13px;font-weight:600;margin-top:8px">${esc(STAGE[s.key] || s.key)}</div><div class="small" style="color:${['run', 'wait', 'error'].includes(s.state) ? c : ''}">${sub}</div></li>`;
+    }).join('');
+    const blocking = o.inbox.items.filter(x => x.slug === f.slug && x.blocking === 'stage').length + o.inbox.commands.length;
+    feat = `<section class="card" style="display:flex;flex-direction:column;gap:16px">
+      <div class="row" style="justify-content:space-between;gap:12px"><div style="min-width:0">
+        <div class="acts">${pill(FEAT[f.status] || [f.status, 'p-gray'])}${blocking ? pill([`${blocking} việc đang chặn`, 'p-red']) : ''}${f.pausedFor === 'budget' ? pill(['Hết ngân sách hôm nay', 'p-red']) : ''}</div>
+        <h2 style="margin:10px 0 4px;font-size:20px">${esc(f.task.split('\n')[0].slice(0, 140))}</h2>
+        <div class="muted">Bắt đầu ${hm(f.createdAt)} · ${f.status === 'running' && o.live ? 'đã chạy' : 'trong'} ${dur(f.createdAt, f.status === 'running' && o.live ? null : f.updatedAt)} · chi phí ghi nhận ${usd(f.cost)}</div>
+        ${f.error && ['error', 'stopped', 'waiting'].includes(f.status) ? `<div class="${f.status === 'waiting' ? 'muted' : 'err'}" style="margin-top:6px">${esc(f.error)}</div>` : ''}
+      </div></div>
+      <ol class="steps" aria-label="Các bước">${steps}</ol></section>`;
+  }
+  const items = o.inbox.items.slice().sort((a, b) => (b.blocking === 'stage') - (a.blocking === 'stage'));
+  const envCards = o.env.warnings.map(w => `<article class="item"><div class="acts">${pill(['Môi trường', 'p-teal'])}</div><h3>${esc(w.title)}</h3><p class="muted" style="margin:0">${esc(w.text)}</p><div class="acts"><button class="btn sm" id="btnEnv">Kiểm tra lại</button></div></article>`).join('');
+  const total = items.length + o.inbox.commands.length;
+  const inbox = `<section class="card" style="flex:3 1 520px;min-width:0;display:flex;flex-direction:column;gap:14px">
+    <div class="row" style="justify-content:space-between;align-items:baseline;gap:12px"><div><h2>Cần bạn xử lý</h2><div class="muted">${total ? `${total} việc · ${items.filter(x => x.blocking === 'stage').length + o.inbox.commands.length} đang chặn tiến độ` : 'Không có việc nào đang chờ bạn'}</div></div><a href="#inbox" style="font-weight:600;font-size:13px;text-decoration:none">Xem tất cả →</a></div>
+    ${o.inbox.commands.map(cmdCard).join('')}${items.slice(0, 4).map(x => itemCard(x, true)).join('')}
+    ${items.length > 4 ? `<a href="#inbox" style="font-size:13px;font-weight:600">+ ${items.length - 4} việc khác</a>` : ''}${envCards}</section>`;
+  const agents = `<section class="card" style="flex:2 1 320px;min-width:0;display:flex;flex-direction:column;gap:12px">
+    <div><h2>Từng agent</h2><div class="muted">Bấm vào agent để xem dòng hoạt động</div></div>
+    ${o.agents.map(a => `<a class="agent" href="#agent/${a.agent}"><div style="display:flex;align-items:center;gap:8px">${av(a.agent)}<b>${esc(agName(a.agent))}</b><span style="margin-left:auto">${a.waitingUser ? pill(['Chờ bạn', 'p-amber']) : stPill(a.state)}</span></div>
+      <div style="font-size:13px;margin-top:8px">${esc(a.title || (a.state === 'idle' ? 'Chưa có việc trong tính năng này' : ''))}</div>
+      <div class="small" style="margin-top:3px">${a.lastItem ? esc(String(a.lastItem.text).slice(0, 90)) + ' · ' + ago(a.lastAt) : ''}${a.ctx ? ` · ${ktok(a.ctx)} token` : ''}${a.raised ? ` · nêu ${a.raised} câu hỏi/đề xuất` : ''}</div></a>`).join('')}</section>`;
+  const dec = o.decisions.length ? `<div class="scroll"><table class="t" style="min-width:540px"><thead><tr><th scope="col" style="width:12%">Lúc</th><th scope="col" style="width:50%">Quyết định</th><th scope="col" style="width:20%">Ai quyết</th><th scope="col" style="width:18%">Mục</th></tr></thead><tbody>
+    ${o.decisions.map(d => `<tr><td>${hm(d.answer.at)}</td><td>${esc(d.title)}<div class="small">→ ${esc(d.answer.text || d.answer.choice)}</div></td><td>${esc(d.answer.by === 'user' ? 'Bạn' : agName(d.answer.by))}</td><td><a href="#inbox/${encodeURIComponent(d.slug + '|' + d.id)}">${esc(d.id)}</a></td></tr>`).join('')}</tbody></table></div>` : '<p class="empty">Chưa có quyết định nào.</p>';
+  const sp = o.spend, pct = sp.budget ? Math.min(100, Math.round(sp.today / sp.budget * 100)) : 0;
+  const cost = `<section class="card" style="flex:2 1 320px;min-width:0;display:flex;flex-direction:column;gap:12px"><h2>Chi phí hôm nay</h2>
+    <div style="display:flex;align-items:baseline;gap:8px"><span style="font-size:28px;font-weight:700">${usd(sp.today)}</span><span class="muted">${sp.budget ? `/ ngân sách ${usd(sp.budget)} mỗi ngày` : 'chưa đặt ngân sách (DAILY_BUDGET_USD)'}</span></div>
+    ${sp.budget ? `<div class="meter"><div style="width:${pct}%;background:${pct >= 90 ? '#d23b48' : '#5048e5'}"></div></div>` : ''}
+    <div class="kv">${Object.entries(sp.byAgent).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<span>${esc(agName(k))}</span><span>${usd(v)}</span>`).join('') || '<span class="small">Chưa có lượt chạy nào hôm nay</span><span></span>'}</div>
+    <div class="small">Tối đa ${o.limits.stepTimeoutMin} phút cho một lượt agent${o.limits.stepMaxTurns ? ` · ${o.limits.stepMaxTurns} lượt mỗi bước` : ''}.</div></section>`;
+  const tools = o.env.tools ? Object.entries(o.env.tools).filter(([k]) => k !== 'dockerEngine') : [];
+  const env = `<section class="card" style="flex:2 1 320px;min-width:0;display:flex;flex-direction:column;gap:10px"><div class="row" style="justify-content:space-between;align-items:baseline"><h2>Phần mềm trên máy</h2><button class="btn sm" id="btnEnv">Kiểm tra lại</button></div>
+    ${tools.length ? `<div class="acts">${tools.map(([k, v]) => `<span class="pill ${v.ok ? 'p-green' : 'p-gray'}">${esc(v.label)}${v.ok && v.version ? ' ' + esc(v.version) : v.ok ? '' : ': không có'}</span>`).join('')}</div>
+    <div class="small">Kiểm tra lúc ${o.env.at ? new Date(o.env.at).toLocaleString('vi-VN') : ''}. Agent được báo danh sách này để chọn stack phù hợp.</div>` : '<p class="empty">Đang kiểm tra…</p>'}</section>`;
+  return header('Tổng quan', 'Đội agent đang làm gì') + feat + `<div class="row">${inbox}${agents}</div>` +
+    `<div class="row"><section class="card" style="flex:3 1 520px;min-width:0"><div class="row" style="justify-content:space-between;align-items:baseline;margin-bottom:12px"><h2>Quyết định gần đây</h2><a href="#inbox" style="font-size:13px;font-weight:600;text-decoration:none">Tất cả →</a></div>${dec}</section>${cost}</div>` +
+    `<div class="row">${env}</div>`;
+}
+
+// ---------- Cần bạn xử lý ----------
+const FILTERS = [['all', 'Tất cả'], ['block', 'Đang chặn'], ['question', 'Câu hỏi'], ['decision', 'Quyết định kỹ thuật'], ['assumption', 'Giả định'], ['command', 'Lệnh rủi ro'], ['done', 'Đã xử lý']];
+function vInbox() {
+  const ib = S.ib || { items: [], commands: [] };
+  const pend = ib.items.filter(x => x.status === 'escalated'), cmds = ib.commands.filter(c => c.status === 'pending');
+  const done = ib.items.filter(x => x.status === 'answered').sort((a, b) => String(b.answer?.at || '').localeCompare(String(a.answer?.at || '')));
+  const cmdDone = ib.commands.filter(c => c.status !== 'pending');
+  const all = [...cmds.map(c => ({ ...c, kind: 'command', key: 'cmd|' + c.id })), ...pend.map(x => ({ ...x, kind: 'item', key: x.slug + '|' + x.id }))];
+  const doneAll = [...done.map(x => ({ ...x, kind: 'item', key: x.slug + '|' + x.id })), ...cmdDone.map(c => ({ ...c, kind: 'command', key: 'cmd|' + c.id }))];
+  const count = { all: all.length, block: all.filter(x => x.kind === 'command' || x.blocking === 'stage').length, question: pend.filter(x => x.type === 'question').length,
+    decision: pend.filter(x => x.type === 'decision').length, assumption: pend.filter(x => x.type === 'assumption').length, command: cmds.length, done: doneAll.length };
+  const list = S.filter === 'done' ? doneAll : all.filter(x => S.filter === 'all' || (S.filter === 'block' ? (x.kind === 'command' || x.blocking === 'stage') : S.filter === 'command' ? x.kind === 'command' : x.type === S.filter));
+  if (!S.sel || ![...all, ...doneAll].some(x => x.key === S.sel)) S.sel = list[0]?.key || null;
+  const sel = [...all, ...doneAll].find(x => x.key === S.sel);
+  const row = x => x.kind === 'command'
+    ? `<a href="#inbox/${encodeURIComponent(x.key)}" class="${x.key === S.sel ? 'on' : ''}"><div class="acts">${x.status === 'pending' ? pill(BLOCK.stage) : ''}${pill(['Lệnh rủi ro', 'p-amber'])}</div><div style="font-weight:600;margin-top:6px"><code>${esc(String(x.command).slice(0, 60))}</code></div><div class="small">${esc(x.id)} · ${x.status === 'pending' ? ago(x.requestedAt) : x.status === 'approved' ? 'đã cho phép' : 'đã từ chối'}</div></a>`
+    : `<a href="#inbox/${encodeURIComponent(x.key)}" class="${x.key === S.sel ? 'on' : ''}"><div class="acts">${x.status === 'escalated' ? pill(BLOCK[x.blocking]) : ''}${pill(TYPE[x.type])}</div><div style="font-weight:600;margin-top:6px">${esc(x.title)}</div><div class="small">${esc(agName(x.from))}${x.review?.by && x.review.by !== x.from ? ' → ' + esc(agName(x.review.by)) : ''} → bạn · ${esc(x.id)}${x.status === 'answered' ? ` · ${esc(x.answer?.by === 'user' ? 'bạn' : agName(x.answer?.by))} đã trả lời` : ''}</div></a>`;
+  return header('Cần bạn xử lý', 'Câu hỏi và quyết định đang chờ bạn') +
+    `<p class="muted" style="margin:-8px 0 0;max-width:760px">Leader và BA tự quyết những việc nằm trong yêu cầu và thiết kế đã duyệt. Việc chỉ tới bạn khi đổi phạm vi, hạ tầng, dữ liệu, chi phí, bảo mật, quy tắc nghiệp vụ chưa có, hoặc là lệnh rủi ro. Mục không chặn: đội vẫn làm tiếp theo đề xuất.</p>
+    <div class="acts" role="group" aria-label="Lọc">${FILTERS.map(([k, l]) => `<button class="chip ${S.filter === k ? 'on' : ''}" data-filter="${k}">${l} · ${count[k]}</button>`).join('')}</div>
+    <div class="row"><section class="card list" aria-label="Danh sách" style="flex:2 1 340px;min-width:0;padding:8px">${list.map(row).join('') || '<p class="empty" style="padding:12px">Không có mục nào.</p>'}</section>
+    <section class="card" aria-label="Chi tiết" style="flex:3 1 520px;min-width:0;padding:22px 24px;display:flex;flex-direction:column;gap:16px">${sel ? detail(sel) : '<p class="empty">Chọn một mục ở danh sách bên trái.</p>'}</section></div>`;
+}
+function detail(x) {
+  if (x.kind === 'command') {
+    return `<div class="acts">${x.status === 'pending' ? pill(BLOCK.stage) : pill([x.status === 'approved' ? 'Đã cho phép' : 'Đã từ chối', x.status === 'approved' ? 'p-green' : 'p-gray'])}${pill(['Lệnh rủi ro', 'p-amber'])}<span class="small">${esc(x.id)}</span></div>
+      <h2 style="font-size:20px">Agent muốn chạy <code>${esc(x.command)}</code></h2><p class="muted" style="margin:0">${esc(x.reason)}. Yêu cầu lúc ${hm(x.requestedAt)}${x.decidedBy ? ` · ${esc(x.decidedBy)} quyết lúc ${hm(x.decidedAt)}` : ''}${x.note ? ` · ghi chú: ${esc(x.note)}` : ''}${x.usedAt ? ' · đã chạy' : ''}</p>
+      ${x.status === 'pending' ? `<div class="card" style="background:#f8f9fc;display:flex;flex-direction:column;gap:10px"><h3>Quyết định của bạn</h3>
+        <label class="small" for="cmdNote">Ghi chú cho agent (không bắt buộc)</label><input type="text" id="cmdNote" placeholder="Ví dụ: dùng migrate thường, giữ dữ liệu test">
+        <div class="acts"><button class="btn p ib-cmd" data-id="${esc(x.id)}" data-approve="1">Cho phép lần này</button><button class="btn ib-cmd" data-id="${esc(x.id)}" data-approve="0">Từ chối</button></div>
+        <div class="small">Cho phép: agent được chạy đúng lệnh này một lần. Từ chối: agent làm theo cách khác.</div></div>` : ''}`;
+  }
+  const opts = x.options || [];
+  const table = opts.length ? `<div class="scroll"><table class="t" style="min-width:520px;border:1px solid var(--line);border-radius:10px;overflow:clip"><thead><tr><th scope="col" style="width:30%">Phương án</th><th scope="col" style="width:35%">Được</th><th scope="col" style="width:35%">Mất</th></tr></thead><tbody>
+    ${opts.map(o => `<tr><th scope="row" style="background:#fff;font-weight:600">${esc(o.key)}. ${esc(o.text)}${x.review?.recommendation && String(x.review.recommendation).trim().startsWith(o.key) ? `<div style="margin-top:4px">${pill(['Được đề xuất', 'p-violet'])}</div>` : ''}</th><td>${esc(o.pros || '')}</td><td>${esc(o.cons || '')}</td></tr>`).join('')}</tbody></table></div>` : '';
+  return `<div><div class="acts">${pill(TYPE[x.type])}${x.status === 'escalated' ? pill(BLOCK[x.blocking] || ['Không chặn', 'p-green']) : pill(['Đã trả lời', 'p-green'])}<span class="small">${esc(x.id)}</span></div>
+      <h2 style="margin:10px 0 4px;font-size:21px">${esc(x.title)}</h2><div class="muted">Tính năng: ${esc(x.feature || x.slug)}${(x.refs || []).length ? ` · Liên quan: ${x.refs.map(esc).join(' · ')}` : ''}</div></div>
+    <div style="display:flex;flex-direction:column;gap:6px"><p class="sec">${esc(agName(x.from))} ${x.type === 'assumption' ? 'giả định' : x.type === 'question' ? 'hỏi' : 'đề xuất'}</p>
+      ${x.context ? `<p style="margin:0">${esc(x.context)}</p>` : ''}<div class="box"><b>${x.type === 'assumption' ? 'Đang giả định' : 'Đề xuất'}:</b> ${esc(x.proposal)}</div></div>
+    ${x.review ? `<div style="display:flex;flex-direction:column;gap:6px"><p class="sec">${esc(agName(x.review.by || 'leader'))} nhận định</p><p style="margin:0">${esc(x.review.assessment || '')}</p>${x.review.recommendation ? `<div class="box"><b>Nên chọn:</b> ${esc(x.review.recommendation)}</div>` : ''}</div>` : ''}
+    ${table}
+    ${x.status === 'answered' ? `<div class="box" style="background:#e9f8f1"><b>${esc(x.answer.by === 'user' ? 'Bạn' : agName(x.answer.by))} đã trả lời${x.answer.at ? ' lúc ' + hm(x.answer.at) : ''}:</b> ${esc(x.answer.text || x.answer.choice)}</div>`
+      : `<div class="card" style="background:#f8f9fc;display:flex;flex-direction:column;gap:10px"><h3>Quyết định của bạn</h3>
+        <div class="acts"><button class="btn p ib-ans" data-slug="${esc(x.slug)}" data-id="${esc(x.id)}" data-choice="proposal">${x.type === 'assumption' ? 'Xác nhận giả định' : 'Đồng ý đề xuất của ' + esc(agName(x.from))}</button>
+          ${opts.map(o => `<button class="btn ib-ans" data-slug="${esc(x.slug)}" data-id="${esc(x.id)}" data-choice="${esc(o.key)}">Chọn ${esc(o.key)}</button>`).join('')}</div>
+        <label class="small" for="ansText">Hoặc trả lời khác</label><textarea id="ansText" rows="2" placeholder="Ví dụ: mỗi đơn chỉ 1 mã, xem lại khi có chương trình khuyến mãi"></textarea>
+        <div class="acts"><button class="btn ib-ans" data-slug="${esc(x.slug)}" data-id="${esc(x.id)}" data-text="1">Gửi trả lời</button></div>
+        <div class="small">Câu trả lời được ghi vào nhật ký quyết định và đưa vào nhiệm vụ các bước sau.${x.blocking === 'stage' ? ' Trả lời xong mục chặn thì bấm Tiếp tục ở đầu trang.' : ''}</div></div>`}`;
+}
+
+// ---------- Hoạt động agent ----------
+const TLF = [['all', 'Tất cả'], ['edit', 'Sửa file'], ['cmd', 'Chạy lệnh'], ['read', 'Đọc'], ['talk', 'Trao đổi, lỗi']];
+function vAgent() {
+  const g = S.ag || {};
+  const chips = Object.keys(AG).filter(k => k !== 'user').map(k => { const a = S.ov.agents.find(x => x.agent === k) || {}; return `<a href="#agent/${k}" class="chip ${k === S.agent ? 'on' : ''}"><span class="dot" style="background:${(STATE[a.state] || STATE.idle)[2]}"></span>${agName(k)}</a>`; }).join('');
+  const items = (g.items || []).filter(i => S.tl === 'all' || (S.tl === 'talk' ? ['note', 'error', 'wait', 'stage'].includes(i.kind) : S.tl === 'read' ? ['read', 'web', 'browser'].includes(i.kind) : i.kind === S.tl));
+  const tl = items.length ? `<ol class="tl">${items.slice(0, 120).map(i => `<li><span class="tm">${hm(i.at)}</span><span class="dot" style="background:${KIND[i.kind] || '#a7b1c2'}"></span><div style="min-width:0"><div style="font-weight:${['stage', 'error', 'wait'].includes(i.kind) ? 600 : 500}">${esc(i.text)}${i.kind === 'edit' && (i.add || i.del) ? ` <span style="color:#11845b">+${i.add || 0}</span> <span style="color:#b4232f">−${i.del || 0}</span>` : ''}</div>${i.cmd && i.cmd !== i.text ? `<div class="small"><code>${esc(i.cmd)}</code></div>` : ''}</div></li>`).join('')}</ol>`
+    : `<p class="empty">Chưa ghi nhận hoạt động nào của ${esc(agName(S.agent))} trong tính năng này (công cụ ghi nhận từ lúc khởi động và đọc lại vài lượt chạy gần nhất).</p>`;
+  const todos = (g.todos || []).length ? `<ul style="list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px;font-size:13px">${g.todos.map(t => `<li style="display:flex;gap:8px"><span class="dot" style="margin-top:6px;background:${t.status === 'completed' ? '#16a36a' : t.status === 'in_progress' ? '#5048e5' : '#d5dbe5'}"></span><span style="${t.status === 'completed' ? 'color:var(--muted)' : t.status === 'in_progress' ? 'font-weight:600;color:#3f38c4' : ''}">${esc(t.text)}</span></li>`).join('')}</ul>` : '';
+  const plan = (g.plan || []).length ? `<ul style="list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px;font-size:13px">${g.plan.map(t => `<li style="display:flex;gap:8px"><span class="dot" style="margin-top:6px;background:${t.done ? '#16a36a' : '#d5dbe5'}"></span><span style="${t.done ? 'color:var(--muted)' : ''}">${esc(t.text)}</span></li>`).join('')}</ul>` : '';
+  const raised = (g.raised || []).length ? g.raised.map(x => `<a href="#inbox/${encodeURIComponent(x.slug ? x.slug + '|' + x.id : (g.slug + '|' + x.id))}" style="display:block;text-decoration:none;color:inherit;border:1px solid var(--line);border-radius:10px;padding:10px 12px"><div style="font-size:13px;font-weight:600">${esc(x.title)}</div><div style="margin-top:6px" class="acts">${pill(TYPE[x.type])}${x.status === 'answered' ? pill([`${x.answer?.by === 'user' ? 'Bạn' : agName(x.answer?.by)} đã trả lời`, 'p-green']) : x.status === 'escalated' ? pill(['Chờ bạn quyết', 'p-amber']) : pill([`Chờ ${agName(x.to)}`, 'p-blue'])}</div></a>`).join('') : '<p class="empty">Không có.</p>';
+  const files = (g.files || []).length ? `<table class="t"><thead><tr><th scope="col" style="width:76%">File</th><th scope="col" style="width:24%;text-align:right">Dòng</th></tr></thead><tbody>${g.files.map(f => `<tr><td style="word-break:break-all">${esc(f.file)}</td><td style="text-align:right;white-space:nowrap"><span style="color:#11845b">+${f.add}</span> <span style="color:#b4232f">−${f.del}</span></td></tr>`).join('')}</tbody></table>` : '<p class="empty">Chưa sửa file nào.</p>';
+  return header('Hoạt động agent / ' + agName(S.agent), agName(S.agent) + ' đang làm gì') +
+    `<nav class="acts" aria-label="Chọn agent">${chips}</nav>
+    <section class="card row" style="justify-content:space-between;gap:16px"><div style="min-width:0"><div class="acts">${stPill(g.state)}<span class="small">${esc(g.feature?.task || 'Chưa có tính năng')}</span></div>
+      <h2 style="margin:10px 0 4px;font-size:22px">${esc(g.title || 'Chưa có việc')}</h2>
+      <div class="muted">${g.ctx ? `Ngữ cảnh phiên ${ktok(g.ctx)} token · ` : ''}chi phí ${usd(g.cost)} · ${g.turns || 0} lượt${g.lastAt ? ' · hoạt động ' + ago(g.lastAt) : ''}</div>
+      ${g.lastText ? `<div class="box" style="margin-top:10px">${esc(g.lastText)}</div>` : ''}</div>
+      <div class="acts" style="align-items:flex-start"><a class="btn" href="/agent?a=${S.agent}${g.slug ? '&slug=' + encodeURIComponent(g.slug) : ''}" target="_blank" rel="noopener">Tài liệu và lịch sử thay đổi</a></div></section>
+    <div class="row"><section class="card" style="flex:3 1 520px;min-width:0;display:flex;flex-direction:column;gap:12px">
+      <div class="row" style="justify-content:space-between;align-items:center;gap:12px"><h2>Dòng hoạt động</h2><div class="acts" role="group" aria-label="Lọc hoạt động">${TLF.map(([k, l]) => `<button class="chip ${S.tl === k ? 'on' : ''}" data-tl="${k}">${l}</button>`).join('')}</div></div>${tl}</section>
+      <div style="flex:2 1 320px;min-width:0;display:flex;flex-direction:column;gap:20px">
+        ${todos ? `<section class="card" style="display:flex;flex-direction:column;gap:10px"><h2>Việc agent đang làm</h2>${todos}</section>` : ''}
+        ${plan ? `<section class="card" style="display:flex;flex-direction:column;gap:10px"><div class="row" style="justify-content:space-between"><h2>Việc trong plan.md</h2><span class="muted">${g.plan.filter(t => t.done).length}/${g.plan.length}</span></div>${plan}</section>` : ''}
+        <section class="card" style="display:flex;flex-direction:column;gap:10px"><h2>Câu hỏi, đề xuất lệch thiết kế</h2><div class="small" style="margin-top:-6px">${esc(agName(S.agent))} tự nêu trong hộp việc</div>${raised}</section>
+        <section class="card"><h2 style="margin-bottom:8px">File đã sửa</h2>${files}</section></div></div>`;
+}
+
+// ---------- sự kiện ----------
+document.addEventListener('change', e => {
+  if (e.target.id === 'featSel') { S.slug = e.target.value; localStorage.setItem('ctlSlug', S.slug); refresh(true); }
+});
+document.addEventListener('click', async e => {
+  const f = e.target.closest('[data-filter]'); if (f) { S.filter = f.dataset.filter; S.sel = null; return refresh(true); }
+  const t = e.target.closest('[data-tl]'); if (t) { S.tl = t.dataset.tl; return refresh(true); }
+  if (e.target.closest('#btnStop')) { if (confirm('Dừng việc đội đang làm?')) { await post('/api/stop').catch(err => alert(err.message)); refresh(true); } return; }
+  if (e.target.closest('#btnEnv')) { e.target.disabled = true; e.target.textContent = 'Đang kiểm tra…'; await post('/api/capabilities/refresh').catch(() => {}); return refresh(true); }
+  const a = e.target.closest('.ib-ans');
+  if (a) {
+    const text = a.dataset.text ? ($('#ansText')?.value || '').trim() : '';
+    if (a.dataset.text && !text) { $('#ansText')?.focus(); return; }
+    a.disabled = true;
+    try { await post('/api/inbox/answer', { slug: a.dataset.slug, id: a.dataset.id, choice: a.dataset.text ? null : a.dataset.choice, text }); }
+    catch (err) { alert(err.message); a.disabled = false; return; }
+    return refresh(true);
+  }
+  const c = e.target.closest('.ib-cmd');
+  if (c) {
+    c.disabled = true;
+    try { await post('/api/inbox/command', { id: c.dataset.id, approve: c.dataset.approve === '1', note: ($('#cmdNote')?.value || '').trim() }); }
+    catch (err) { alert(err.message); c.disabled = false; return; }
+    return refresh(true);
+  }
+});
+window.addEventListener('hashchange', route);
+setInterval(() => { if (!document.hidden) refresh(false); }, 4000);
+route();
+</script>
+</body>
+</html>

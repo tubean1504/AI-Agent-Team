@@ -34,3 +34,4 @@ và các file `impact-round-<N>-backend.md` / `impact-round-<N>-frontend.md` c�
 - Chạy lại regression các main case. Lỗi mới thì tạo file bug mới với `"status": "open"`.
 - Cập nhật `test-report.md` (thêm mục "Vòng N"): bảng bug → kết quả, bảng TC chạy lại theo đánh giá ảnh hưởng
   (`| TC | Lý do (bug/impact) | Kết quả |`), bug mới phát sinh, nhận xét về độ chính xác của đánh giá ảnh hưởng.
+- Gặp điều chưa rõ hoặc muốn làm khác spec/thiết kế/api-contract: tạo mục trong `inbox/` (câu hỏi gửi BA hoặc Leader, đề xuất gửi Leader, giả định) rồi làm tiếp theo đề xuất của mình. Không lặng lẽ làm khác tài liệu đã duyệt.

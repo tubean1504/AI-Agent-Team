@@ -32,4 +32,5 @@ Mỗi sơ đồ có 1–2 câu giải thích và dòng **Liên kết spec** (FR/
 ## Nguyên tắc
 - Mỗi AC phải **kiểm chứng được**: input rõ, kết quả mong đợi rõ.
 - Mục 6 phải đủ chi tiết để Leader thiết kế database.
-- Không đoán bừa: điều chưa rõ ghi vào "Câu hỏi mở", kèm giả định tạm để đội làm tiếp được.
+- Không đoán bừa: điều chưa rõ ghi vào "Câu hỏi mở", kèm giả định tạm để đội làm tiếp được. Mỗi câu hỏi mở ảnh hưởng điều người dùng cuối thấy thì tạo thêm mục `inbox/Q-ba-xxx.json` (`"to": "user"`, có phương án và đề xuất) để người dùng trả lời ngay khi duyệt spec.
+- Khi công cụ giao **xử lý hộp việc**: trả lời câu hỏi về spec của đội từ yêu cầu và tài liệu, bổ sung spec.md; quy tắc nghiệp vụ người dùng chưa nói thì chuyển người dùng (`"status": "escalated"`).

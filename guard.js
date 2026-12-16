@@ -6,7 +6,9 @@
 //   - xoá / di chuyển / ghi file NGOÀI thư mục được phép (dự án; Tool Doctor: mã nguồn công cụ + WORKSPACE)
 //   - đụng vào .env và data/ của công cụ AI Dev Team
 // Cách dùng (server.js tự ghi vào .claude/settings.local.json):
-//   node guard.js --root <thư mục dự án> [--allow <thư mục khác>]... [--protect <thư mục công cụ>]
+//   node guard.js --root <thư mục dự án> [--allow <thư mục khác>]... [--protect <thư mục công cụ>] [--approvals <thư mục tài liệu>]
+// Có --approvals: lệnh RỦI RO (xoá dữ liệu DB, xoá volume Docker...) không chặn hẳn mà chờ người dùng duyệt (approvals.js):
+// lần đầu tạo yêu cầu "pending" + chặn; người dùng duyệt trên giao diện → lần chạy sau đúng lệnh đó được qua một lần.
 // Trả mã 2 + lý do trên stderr  → Claude Code chặn công cụ và cho agent biết lý do để chọn cách khác.
 'use strict';
 const path = require('path');
@@ -18,6 +20,33 @@ const norm = p => path.resolve(p).replace(/[\\/]+$/, '');
 const IS_WIN = process.platform === 'win32';
 const same = (a, b) => (IS_WIN ? a.toLowerCase() === b.toLowerCase() : a === b);
 const inside = (p, dir) => same(p, dir) || (IS_WIN ? p.toLowerCase().startsWith(dir.toLowerCase() + path.sep) : p.startsWith(dir + path.sep));
+
+// Lệnh rủi ro: làm mất dữ liệu đang có nhưng đôi khi cần (dựng lại DB dev, xoá volume) → hỏi người dùng thay vì chặn hẳn
+const NEEDS_APPROVAL = [
+  [/\b(artisan)\s+(migrate:fresh|migrate:reset|migrate:refresh|db:wipe)\b/i, 'xoá và dựng lại toàn bộ database (Laravel)'],
+  [/\bprisma\s+(migrate\s+reset|db\s+push\b[^|;&]*--force-reset)/i, 'xoá và dựng lại toàn bộ database (Prisma)'],
+  [/\b(rails|rake)\s+db:(drop|reset|schema:load)\b/i, 'xoá database (Rails)'],
+  [/\bmanage\.py\s+flush\b|\bdjango-admin\s+flush\b/i, 'xoá dữ liệu database (Django)'],
+  [/\b(sequelize|knex|typeorm)\b[^|;&]*\b(db:drop|schema:drop|migrate:rollback\s+--all)\b/i, 'xoá database / schema'],
+  [/\bdrop\s+(database|schema|table)\b|\btruncate\s+(table\s+)?\w/i, 'lệnh SQL xoá bảng / database / dữ liệu'],
+  [/\bdocker(-compose|\s+compose)\b[^|;&]*\bdown\b[^|;&]*\s(-v|--volumes)\b/i, 'xoá volume Docker (mất dữ liệu database trong container)'],
+  [/\bdocker\s+volume\s+(rm|remove)\b/i, 'xoá volume Docker (mất dữ liệu)'],
+];
+const APPROVALS = opt('--approvals')[0] || null;
+function needsApproval(cmd) {
+  if (!APPROVALS) return;
+  const hit = NEEDS_APPROVAL.find(([re]) => re.test(cmd));
+  if (!hit) return;
+  let r;
+  try { r = require(path.join(__dirname, 'approvals.js'))(APPROVALS).check(cmd, hit[1]); }
+  catch (e) { block(`${hit[1]} (không ghi được yêu cầu duyệt: ${e.message})`); }
+  if (r.allowed) return;
+  // Thông báo có dấu "Cần duyệt" để server không coi là lỗi của công cụ (không gọi Tool Doctor)
+  process.stderr.write(r.denied
+    ? `[AI Dev Team guard] Cần duyệt (${r.id}): người dùng đã TỪ CHỐI lệnh này (${hit[1]})${r.note ? `, ghi chú: ${r.note}` : ''}. Không chạy lại, không tìm cách khác làm việc tương đương; làm theo hướng khác an toàn hơn.\n`
+    : `[AI Dev Team guard] Cần duyệt (${r.id}): ${hit[1]}. Lệnh đã được gửi người dùng duyệt. Không tìm cách khác để làm việc tương đương. Làm tiếp phần việc không cần lệnh này; nếu cả bước phụ thuộc vào nó thì ghi rõ trong tóm tắt và kết thúc bước, công cụ sẽ hỏi người dùng rồi giao lại cho bạn.\n`);
+  process.exit(2);
+}
 
 function block(reason) {
   process.stderr.write(`[AI Dev Team guard] Đã chặn: ${reason}. Hãy dùng cách khác an toàn hơn, chỉ thao tác trong thư mục dự án.\n`);
@@ -77,6 +106,7 @@ function checkBash(cmd, root, allowed, protect) {
     block('chỉ được xem kho checkpoint .aidt-git (git diff/log/show/status), không được thay đổi');
   }
   for (const [re, why] of DANGER) if (why && re.test(cmd)) block(why);
+  needsApproval(cmd);
   let cwd = root;
   for (const part of splitCommands(cmd)) {
     const t = tokens(part);

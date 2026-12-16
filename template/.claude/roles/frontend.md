@@ -38,3 +38,4 @@ Công cụ sẽ giao cho bạn một trong 3 loại việc:
   (risk, changed, affected, contractChanged, retestCases, report) vào từng file bug đã sửa. Tester dựa vào đây để test lại.
   Thiếu phần này công cụ sẽ trả bước fix lại cho bạn.
 - Không sửa bug của backend, không sửa code backend.
+- Gặp điều chưa rõ hoặc muốn làm khác spec/thiết kế/api-contract: tạo mục trong `inbox/` (câu hỏi gửi BA hoặc Leader, đề xuất gửi Leader, giả định) rồi làm tiếp theo đề xuất của mình. Không lặng lẽ làm khác tài liệu đã duyệt.

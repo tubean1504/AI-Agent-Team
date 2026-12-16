@@ -31,6 +31,8 @@ let DOCS = path.resolve(projects.current().docs);
 const CLAUDE_BIN = resolveClaudeBin();
 const makePipeline = (ws, docs) => require('./pipeline')({
   workspace: ws, docsDir: docs, templateDir: path.join(ROOT, 'template'),
+  // Phần mềm có trên máy: đưa vào prompt để agent chọn stack/lệnh phù hợp (capabilities.js)
+  machinePrompt: () => capabilities.promptBlock(),
   // MAX_FIX_ROUNDS: số vòng tối đa trước khi tạm dừng hỏi bạn (mặc định 10; 0 = không giới hạn, chạy đến khi hết bug)
   maxRounds: /^\d+$/.test(String(process.env.MAX_FIX_ROUNDS || '').trim()) ? Number(process.env.MAX_FIX_ROUNDS) : 10,
   reopenLimit: Math.max(1, Number(process.env.REOPEN_LIMIT) || 3),
@@ -79,6 +81,30 @@ function killTree(child, signal = 'SIGTERM') {
   setTimeout(() => { if (child.exitCode === null) { try { process.kill(-child.pid, 'SIGKILL'); } catch {} } }, 5000).unref();
 }
 const LOGS = path.join(ROOT, 'logs');
+// Trung tâm điều hành: agent đang làm gì (activity.js), phần mềm trên máy (capabilities.js), chi phí trong ngày (spend.js)
+const activity = require('./activity')({ root: () => WORKSPACE });
+const capabilities = require('./capabilities')({ file: path.join(LOGS, 'capabilities.json'), dockerBin: process.env.DOCKER_BIN || 'docker' });
+const spend = require('./spend')({ logsDir: LOGS });
+// Giới hạn: ngân sách Claude mỗi ngày cho một dự án (USD, 0 = tắt) · thời gian tối đa một lượt agent (phút) · số lượt tối đa một bước (0 = không giới hạn)
+const num = (v, d) => (/^\d+(\.\d+)?$/.test(String(v ?? '').trim()) ? Number(v) : d);
+const DAILY_BUDGET_USD = num(process.env.DAILY_BUDGET_USD, 0);
+const STEP_TIMEOUT_MIN = num(process.env.STEP_TIMEOUT_MIN, 90);
+const STEP_MAX_TURNS = num(process.env.STEP_MAX_TURNS, 0);
+// Che secret trong log và luồng gửi trình duyệt (token, API key, mật khẩu trong lệnh/output). Giữ JSON hợp lệ: chỉ thay phần giá trị.
+const SECRET_PATTERNS = [
+  [/sk-ant-[A-Za-z0-9_-]{10,}/g, 'sk-ant-***'],
+  [/\b(AKIA|ASIA)[0-9A-Z]{16}\b/g, '$1***'],
+  [/\bgh[pousr]_[A-Za-z0-9]{20,}/g, 'gh_***'],
+  [/\bgithub_pat_[A-Za-z0-9_]{20,}/g, 'github_pat_***'],
+  [/\bxox[abprs]-[A-Za-z0-9-]{10,}/g, 'xox-***'],
+  [/\b(sk|pk|rk)_(live|test)_[A-Za-z0-9]{10,}/g, '$1_$2_***'],
+  [/\bAIza[0-9A-Za-z_-]{30,}/g, 'AIza***'],
+  [/(\bBearer\s+)[A-Za-z0-9._~+/=-]{20,}/g, '$1***'],
+  [/-----BEGIN [A-Z ]*PRIVATE KEY-----[^"]*?-----END [A-Z ]*PRIVATE KEY-----/g, '-----PRIVATE KEY ***-----'],
+  [/(?<![A-Z0-9_])([A-Z0-9_]*(?:SECRET|PASSWORD|PASSWD|_PWD|TOKEN|_KEY|APIKEY|CREDENTIAL)[A-Z0-9_]*)(\s*[=:]\s*)(?!\*\*\*)([^\s"'\\,;]{4,})/g, '$1$2***'],
+  [/(\\"(?:password|passwd|secret|token|api_?key|access_?token|client_?secret)\\"\s*:\s*\\")([^"\\]{3,})(\\")/gi, '$1***$3'],
+];
+const redact = line => SECRET_PATTERNS.reduce((t, [re, to]) => t.replace(re, to), line);
 const BACKUPS = path.join(ROOT, 'backups');
 // Lịch sử làm việc của từng agent (trang /agent): tài liệu, lịch sử thay đổi từ checkpoint, các lần làm việc từ log
 const makeHistory = () => require('./history')({ workspace: WORKSPACE, docsDir: DOCS, logsDir: LOGS, pipeline });
@@ -317,7 +343,7 @@ const DENY = [
   'Bash(shutdown:*)', 'Bash(reboot:*)', 'Bash(format:*)', 'Bash(del /s:*)', 'Bash(rd /s:*)',
 ];
 
-function writePermissions(dir, { allowDirs = [] } = {}) {
+function writePermissions(dir, { allowDirs = [], approvals = null } = {}) {
   const file = path.join(dir, '.claude', 'settings.local.json');
   let cfg = {};
   try { cfg = JSON.parse(fs.readFileSync(file, 'utf8')); } catch {}
@@ -335,7 +361,7 @@ function writePermissions(dir, { allowDirs = [] } = {}) {
   if (GUARD) {
     const qa = a => `"${String(a).replace(/\\/g, '/')}"`; // dấu / để hook chạy đúng cả qua Git Bash trên Windows
     const command = [qa(process.execPath), qa(path.join(ROOT, 'guard.js')), '--root', qa(dir), '--protect', qa(ROOT),
-      ...allowDirs.flatMap(d => ['--allow', qa(d)])].join(' ');
+      ...allowDirs.flatMap(d => ['--allow', qa(d)]), ...(approvals ? ['--approvals', qa(approvals)] : [])].join(' ');
     cfg.hooks.PreToolUse = [...others, { matcher: 'Bash|Write|Edit|MultiEdit|NotebookEdit', hooks: [{ type: 'command', command, timeout: 15 }] }];
   } else {
     cfg.hooks.PreToolUse = others;
@@ -364,7 +390,8 @@ function collectErrors(obj, errors, agent = '') {
     for (const c of obj.message?.content || []) {
       if (c.type === 'tool_result' && c.is_error) {
         const t = toText(c.content);
-        if (TOOL_ERR.test(t)) errors.push(tag + 'Công cụ bị lỗi: ' + t.slice(0, 400));
+        // Lệnh rủi ro đang chờ người dùng duyệt: không phải lỗi công cụ (không gọi Tool Doctor)
+        if (TOOL_ERR.test(t) && !t.includes('[AI Dev Team guard] Cần duyệt')) errors.push(tag + 'Công cụ bị lỗi: ' + t.slice(0, 400));
       }
     }
   } else if (obj.type === 'result') {
@@ -381,22 +408,25 @@ function collectErrors(obj, errors, agent = '') {
 // ---------- chạy job: một hoặc nhiều session Claude, stream NDJSON về trình duyệt ----------
 // Mỗi agent (BA, Leader, Backend, Frontend, Tester, Doctor) là một tiến trình `claude -p` riêng,
 // có session riêng (resume bằng --resume <session_id>).
-function startJob(res, { kind, user, run, onFinish, afterEnd }) {
+function startJob(res, { kind, user, run, onFinish, afterEnd, overBudget = false }) {
   fs.mkdirSync(LOGS, { recursive: true });
   keepNewest(LOGS, 60);
   const logFile = path.join(LOGS, `${kind}-${stamp()}.ndjson`);
   const log = fs.createWriteStream(logFile);
-  log.write(JSON.stringify({ type: 'meta', kind, user: user?.username || null, at: new Date().toISOString() }) + '\n');
+  const project = projects.current().id;
+  log.write(JSON.stringify({ type: 'meta', kind, user: user?.username || null, project, at: new Date().toISOString() }) + '\n');
 
   // subs: các trang trình duyệt "nối lại" vào job (tải lại trang, mở tab khác) qua /api/job/attach
   const job = { id: `${stamp()}-${Math.random().toString(36).slice(2, 8)}`, kind, user: user?.username || null,
-    startedAt: Date.now(), children: new Set(), stopped: false, ended: false, errors: [], lines: [], subs: new Set() };
+    startedAt: Date.now(), children: new Set(), stopped: false, ended: false, errors: [], lines: [], subs: new Set(), project, overBudget };
+  activity.track({ type: 'meta', kind });
   current = job;
 
   res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no' });
   const send = obj => {
     if (job.ended) return;   // job đã bị buộc kết thúc (Dừng khi bị treo): bỏ qua phần chạy muộn
-    const line = JSON.stringify(obj) + '\n';
+    const line = redact(JSON.stringify(obj)) + '\n';
+    try { activity.track(JSON.parse(line)); } catch {}
     log.write(line);
     if (job.lines.length < 20000) job.lines.push(line);
     try { res.write(line); } catch {}
@@ -424,6 +454,7 @@ function startJob(res, { kind, user, run, onFinish, afterEnd }) {
     const model = modelFor(agent);
     if (model && /^[\w.\-[\]]+$/.test(model)) args.push('--model', model);
     args.push(...extraArgs);
+    if (STEP_MAX_TURNS > 0 && cwd === WORKSPACE && !extraArgs.includes('--max-turns')) args.push('--max-turns', String(STEP_MAX_TURNS));
 
     const errs = [];
     let authReason = null;
@@ -435,6 +466,9 @@ function startJob(res, { kind, user, run, onFinish, afterEnd }) {
       return resolve({ ok: false, sessionId, errs });
     }
     job.children.add(child);
+    // Một lượt agent chạy quá STEP_TIMEOUT_MIN phút (treo, lặp vô hạn): dừng để không đốt token
+    let overtime = false;
+    const stepTimer = STEP_TIMEOUT_MIN > 0 ? setTimeout(() => { overtime = true; errs.push(`[${agent}] Chạy quá ${STEP_TIMEOUT_MIN} phút cho một lượt nên đã dừng (STEP_TIMEOUT_MIN)`); send({ type: 'note', agent, tone: 'error', text: `⏱ ${agent} chạy quá ${STEP_TIMEOUT_MIN} phút cho một lượt nên đã dừng.` }); killTree(child); }, STEP_TIMEOUT_MIN * 60000) : null;
 
     let buf = '', sid = sessionId || null, resultOk = false, ctxTokens = 0, turns = 0, modelUsed = null, resultText = '';
     const handleLine = line => {
@@ -473,12 +507,13 @@ function startJob(res, { kind, user, run, onFinish, afterEnd }) {
     });
     child.on('error', err => errs.push(`[${agent}] Không chạy được Claude Code (${CLAUDE_BIN}): ${err.message}`));
     child.on('close', code => {
+      if (stepTimer) clearTimeout(stepTimer);
       if (buf.trim()) handleLine(buf);
       job.children.delete(child);
       if (code !== 0 && code !== null && !job.stopped) errs.push(`[${agent}] Claude Code thoát với mã ${code}`);
       const ok = code === 0 && resultOk && !job.stopped;
       if (ok) authReason = null;
-      resolve({ ok, code, sessionId: sid, stopped: job.stopped, errs, authReason, ctxTokens, turns, model: modelUsed, resultText });
+      resolve({ ok: ok && !overtime, code, sessionId: sid, stopped: job.stopped, errs, authReason, ctxTokens, turns, model: modelUsed, resultText, overtime });
     });
     child.stdin.end(prompt);
   });
@@ -486,6 +521,14 @@ function startJob(res, { kind, user, run, onFinish, afterEnd }) {
   // Chạy agent; nếu token hỏng thì đánh dấu, tự chuyển sang token kế tiếp và chạy lại (giữ nguyên session)
   const runAgent = async ({ agent, prompt, sessionId, cwd = WORKSPACE, extraArgs = [] }) => {
     if (job.stopped) return { ok: false, stopped: true, sessionId };
+    // Ngân sách trong ngày của dự án (DAILY_BUDGET_USD): hết thì không chạy tiếp, quy trình tạm dừng chờ bạn
+    if (DAILY_BUDGET_USD > 0 && kind === 'run' && !job.overBudget) {
+      const spent = spend.today(job.project).total;
+      if (spent >= DAILY_BUDGET_USD) {
+        send({ type: 'note', agent, tone: 'error', text: `💰 Đã dùng $${spent.toFixed(2)} / ngân sách $${DAILY_BUDGET_USD} hôm nay của dự án. Tạm dừng, không chạy thêm.` });
+        return { ok: false, sessionId, budget: { spent, limit: DAILY_BUDGET_USD } };
+      }
+    }
     // Đội agent (cwd = dự án) được làm việc trong thư mục tài liệu ngoài dự án
     if (cwd === WORKSPACE && !extraArgs.includes('--add-dir')) extraArgs = [...extraArgs, '--add-dir', q(DOCS)];
     for (let attempt = 0; attempt < 10; attempt++) {
@@ -632,15 +675,18 @@ function runTeam(res, body, user) {
     return json(res, 400, { error: 'Không còn Claude token dùng được. Super Admin hãy vào menu 🔑 Claude token để thêm hoặc bật lại token.' });
   }
   ensureWorkspace();
-  writePermissions(WORKSPACE, { allowDirs: [DOCS] });
+  // approvals: lệnh rủi ro (xoá dữ liệu DB, volume Docker) chờ người dùng duyệt thay vì chặn hẳn (approvals.js)
+  writePermissions(WORKSPACE, { allowDirs: [DOCS], approvals: DOCS });
 
   if (mode === 'feature' || mode === 'resume' || mode === 'bugfix' || mode === 'onboard') {
-    let st;
+    let st, overBudget = false;
     if (mode === 'resume') {
       st = pipeline.load(body.slug);
       if (!st) return json(res, 404, { error: 'Không tìm thấy quy trình để tiếp tục.' });
       if (st.status === 'done') return json(res, 400, { error: 'Quy trình này đã hoàn thành.' });
       st.resumed = true;
+      // Tạm dừng vì hết ngân sách: bấm Tiếp tục = đồng ý chạy vượt ngân sách cho lượt này
+      if (st.pausedFor === 'budget') { overBudget = true; st.pausedFor = null; }
       // Đang chờ duyệt: có góp ý → làm lại bước đó theo góp ý; không có → coi như duyệt
       if (st.awaitingReview && String(body.revise || '').trim()) st.reviseNote = String(body.revise).trim().slice(0, 4000);
     } else {
@@ -648,7 +694,7 @@ function runTeam(res, body, user) {
         ? pipeline.create(`Phân tích dự án có sẵn: đọc cấu trúc code và viết spec tổng quan (${pipeline.OVERVIEW_FILES.structure}, ${pipeline.OVERVIEW_FILES.spec})${message ? `\nGhi chú của người dùng: ${message}` : ''}`, user, 'onboard')
         : pipeline.create(message, user, mode === 'bugfix' ? 'bugfix' : 'feature');
     }
-    return startJob(res, { kind: 'run', user, run: ctx => {
+    return startJob(res, { kind: 'run', user, overBudget, run: ctx => {
       if (routed) ctx.send({ type: 'routed', kind: routed.kind, reason: routed.reason, message: routed.message });
       return pipeline.execute(ctx, st);
     } });
@@ -672,8 +718,85 @@ function runTeam(res, body, user) {
   });
 }
 
+// ---------- Trung tâm điều hành (public/control.html) ----------
+const TEAM = ['ba', 'leader', 'backend', 'frontend', 'tester', 'devops'];
+// Hộp việc của các tính năng gần đây (mới nhất trước)
+function inboxAll(limit = 15) {
+  const items = [];
+  for (const f of pipeline.list().filter(x => x.status !== 'legacy').slice(0, limit)) {
+    const v = pipeline.inboxView(f.slug);
+    if (v) for (const it of v.items) items.push({ ...it, slug: f.slug, feature: String(f.task || '').split('\n')[0].slice(0, 120) });
+  }
+  return { items, commands: pipeline.approvals.list().slice(-50).reverse() };
+}
+function stageView(st) {
+  const order = pipeline.FLOWS[st.flow] || pipeline.STAGES;
+  const done = k => Object.keys(st.completed || {}).some(x => x.startsWith(k + ':'));
+  const idx = order.indexOf(st.stage);
+  return order.map((k, i) => ({ key: k,
+    state: st.status === 'done' ? 'done' : k === st.stage ? ({ running: 'run', waiting: 'wait', review: 'wait' }[st.status] || st.status) : (idx >= 0 && i < idx) || done(k) ? 'done' : 'todo' }));
+}
+function controlOverview(slugParam) {
+  const features = pipeline.list().filter(x => x.status !== 'legacy').slice(0, 15).map(f => ({ slug: f.slug, task: String(f.task || '').split('\n')[0].slice(0, 120), status: f.status, updatedAt: f.updatedAt }));
+  const slug = slugParam || features[0]?.slug || null;
+  const st = slug ? pipeline.load(slug) : null;
+  const live = current && current.kind === 'run' && activity.current() === slug;
+  const snap = slug ? activity.snapshot(slug) : null;
+  const all = inboxAll();
+  const agents = TEAM.map(k => {
+    const a = snap?.agents?.[k] || {};
+    const mine = all.items.filter(x => x.slug === slug && x.from === k);
+    let state = a.state || 'idle';
+    if (state === 'run' && !live) state = st?.status === 'waiting' ? 'wait' : 'idle';
+    return { agent: k, state, title: a.title || '', lastText: a.lastText || '', lastAt: a.lastAt || 0, ctx: a.ctx || 0, cost: a.cost || 0,
+      lastItem: a.items?.[0] || null, files: (a.files || []).length, raised: mine.length, waitingUser: mine.filter(x => x.status === 'escalated').length };
+  });
+  const decisions = all.items.filter(x => x.status === 'answered' && x.answer).sort((x, y) => String(y.answer.at || '').localeCompare(String(x.answer.at || ''))).slice(0, 8);
+  const sp = spend.today(projects.current().id);
+  return {
+    project: (({ id, name }) => ({ id, name }))(projects.current()), busy: Boolean(current), busyKind: current?.kind || null, live,
+    features, feature: st ? { slug, task: String(st.task || ''), status: st.status, flow: st.flow || 'feature', stage: st.stage, round: st.round || 0,
+      createdAt: st.createdAt, updatedAt: st.updatedAt, error: st.error || null, reviewStage: st.awaitingReview || null, pausedFor: st.pausedFor || null,
+      stages: stageView(st), cost: Math.round(Object.values(snap?.agents || {}).reduce((s, a) => s + (a.cost || 0), 0) * 100) / 100 } : null,
+    inbox: { items: all.items.filter(x => x.status === 'escalated'), commands: all.commands.filter(c => c.status === 'pending') },
+    agents, decisions,
+    spend: { today: sp.total, byAgent: sp.byAgent, budget: DAILY_BUDGET_USD },
+    env: { warnings: capabilities.warnings(), tools: capabilities.get()?.tools || null, at: capabilities.get()?.at || null },
+    limits: { stepTimeoutMin: STEP_TIMEOUT_MIN, stepMaxTurns: STEP_MAX_TURNS },
+  };
+}
+// Việc trong plan.md của một agent: các dòng "- [ ]" / "- [x]" trong mục có tên agent
+function planTasks(slug, agent) {
+  const LBL = { backend: /backend|api|server/i, frontend: /frontend|giao diện|ui|mobile|app/i, tester: /test/i, devops: /devops|docker/i, ba: /\bba\b|spec/i, leader: /leader/i };
+  let text = '';
+  try { text = fs.readFileSync(path.join(DOCS, 'features', slug, 'plan.md'), 'utf8'); } catch { return []; }
+  const out = [];
+  let inSec = false, level = 0;
+  for (const line of text.split(/\r?\n/)) {
+    const h = line.match(/^(#{1,6})\s+(.*)$/);
+    if (h) { if (inSec && h[1].length <= level) inSec = false; if (LBL[agent]?.test(h[2])) { inSec = true; level = h[1].length; } continue; }
+    const m = inSec && line.match(/^\s*[-*]\s+\[([ xX])\]\s+(.*)$/);
+    if (m) out.push({ done: m[1] !== ' ', text: m[2].trim().slice(0, 200) });
+  }
+  return out.slice(0, 60);
+}
+function controlAgent(agent, slugParam) {
+  if (!TEAM.includes(agent)) throw new Error('Agent không hợp lệ');
+  const slug = slugParam || pipeline.list().find(x => x.status !== 'legacy')?.slug || null;
+  if (slug && !pipeline.load(slug)) throw new Error('Không tìm thấy tính năng');
+  const st = slug ? pipeline.load(slug) : null;
+  const a = slug ? activity.snapshot(slug)?.agents?.[agent] : null;
+  const live = current && current.kind === 'run' && activity.current() === slug;
+  let state = a?.state || 'idle';
+  if (state === 'run' && !live) state = st?.status === 'waiting' ? 'wait' : 'idle';
+  const raised = slug ? (pipeline.inboxView(slug)?.items || []).filter(x => x.from === agent) : [];
+  return { agent, slug, feature: st ? { task: String(st.task || '').split('\n')[0].slice(0, 160), status: st.status, stage: st.stage } : null, live,
+    state, title: a?.title || '', lastText: a?.lastText || '', lastAt: a?.lastAt || 0, ctx: a?.ctx || 0, cost: a?.cost || 0, turns: a?.turns || 0,
+    items: a?.items || [], files: a?.files || [], todos: a?.todos || null, plan: slug ? planTasks(slug, agent) : [], raised };
+}
+
 // ---------- Tool Doctor ----------
-const TOOL_JS = ['server.js', 'launcher.js', 'auth.js', 'pipeline.js', 'tokens.js', 'bugs.js', 'guard.js', 'router.js', 'template-sync.js', 'analyze-usage.js', 'history.js', 'lessons.js', 'eval.js', 'projects.js', 'profile.js', 'chats.js', 'uploads.js'];
+const TOOL_JS = ['server.js', 'launcher.js', 'auth.js', 'pipeline.js', 'tokens.js', 'bugs.js', 'guard.js', 'router.js', 'template-sync.js', 'analyze-usage.js', 'history.js', 'lessons.js', 'eval.js', 'projects.js', 'profile.js', 'chats.js', 'uploads.js', 'inbox.js', 'approvals.js', 'activity.js', 'capabilities.js', 'spend.js'];
 const usage = require('./analyze-usage');
 const BACKUP_ITEMS = [...TOOL_JS, 'lessons-guide.md', 'review-rubric.md', 'eval', 'projects.json', 'start.js', 'autostart.js', 'start.cmd', 'start.sh', 'CLAUDE.md', 'public', 'template', '.claude/agents', '.claude/skills'].filter((x, i, a) => a.indexOf(x) === i);
 const WATCH_SKIP = new Set(['node_modules', 'logs', 'backups', 'workspace', '.env', '.git', 'vendor', 'data']);
@@ -924,6 +1047,20 @@ const server = http.createServer(async (req, res) => {
       try { return json(res, 200, agentHistory.diff(q('agent'), q('commit'), q('file'), q('slug'))); }
       catch (e) { return json(res, 400, { error: e.message }); }
     }
+    // ----- Trung tâm điều hành: đội đang làm gì, việc chờ bạn, chi phí, phần mềm trên máy -----
+    if (req.method === 'GET' && (url.pathname === '/control' || url.pathname === '/control.html')) {
+      return serveFile(res, path.join(ROOT, 'public', 'control.html'), 'text/html');
+    }
+    if (req.method === 'GET' && url.pathname === '/api/control') {
+      try { return json(res, 200, controlOverview(String(url.searchParams.get('slug') || ''))); }
+      catch (e) { return json(res, 500, { error: e.message }); }
+    }
+    if (req.method === 'GET' && url.pathname === '/api/control/agent') {
+      try { return json(res, 200, controlAgent(String(url.searchParams.get('agent') || ''), String(url.searchParams.get('slug') || ''))); }
+      catch (e) { return json(res, 400, { error: e.message }); }
+    }
+    if (req.method === 'GET' && url.pathname === '/api/capabilities') return json(res, 200, { ...(capabilities.get() || {}), warnings: capabilities.warnings() });
+    if (req.method === 'POST' && url.pathname === '/api/capabilities/refresh') { await capabilities.detect(); return json(res, 200, { ...(capabilities.get() || {}), warnings: capabilities.warnings() }); }
     // ----- Claude token (chỉ Super Admin) -----
     if (url.pathname.startsWith('/api/tokens')) {
       if (user.role !== 'superadmin') return json(res, 403, { error: 'Chỉ Super Admin mới quản lý được Claude token.' });
@@ -989,6 +1126,28 @@ const server = http.createServer(async (req, res) => {
         reviewStage: st.awaitingReview || null, dir: `@docs/features/${st.slug}` } : {});
     }
     if (req.method === 'GET' && url.pathname === '/api/pipeline/list') return json(res, 200, { features: pipeline.list() });
+    // ---------- hộp việc: câu hỏi / đề xuất / giả định của agent và lệnh rủi ro chờ duyệt ----------
+    if (req.method === 'GET' && url.pathname === '/api/inbox' && url.searchParams.get('all')) return json(res, 200, inboxAll());
+    if (req.method === 'GET' && url.pathname === '/api/inbox') {
+      const slug = String(url.searchParams.get('slug') || '') || pipeline.latest()?.slug || '';
+      const v = slug ? pipeline.inboxView(slug) : null;
+      return json(res, 200, v ? { ...v, dir: `@docs/features/${slug}` } : { slug: null, items: [], commands: [] });
+    }
+    if (req.method === 'POST' && url.pathname === '/api/inbox/answer') {
+      const body = await readBody(req);
+      try {
+        if (!pipeline.load(body.slug)) return json(res, 404, { error: 'Không tìm thấy tính năng' });
+        const it = pipeline.inbox(body.slug).answer(String(body.id || ''), { by: 'user', choice: body.choice, text: String(body.text || '').slice(0, 4000) });
+        it.answer.username = user.username;
+        pipeline.inbox(body.slug).write(it);
+        return json(res, 200, { ok: true, item: it, blocking: pipeline.inbox(body.slug).blockingForUser().length });
+      } catch (e) { return json(res, 400, { error: e.message }); }
+    }
+    if (req.method === 'POST' && url.pathname === '/api/inbox/command') {
+      const body = await readBody(req);
+      try { return json(res, 200, { ok: true, request: pipeline.approvals.decide(String(body.id || ''), Boolean(body.approve), user.username, body.note) }); }
+      catch (e) { return json(res, 400, { error: e.message }); }
+    }
     // ---------- dự án (chọn: mọi người dùng; thêm/xoá: Super Admin) ----------
     if (req.method === 'GET' && url.pathname === '/api/projects') {
       return json(res, 200, { projects: projects.list(), current: projects.current().id, canManage: user.role === 'superadmin',
@@ -1124,6 +1283,12 @@ server.on('error', e => {
   console.log(`  Cổng ${PORT} đang bị một chương trình khác dùng. Đổi PORT trong .env (vd PORT=3100) rồi chạy lại ${START_FILE}.`);
   process.exit(0);
 });
+// Phần mềm trên máy: kiểm tra nền lúc khởi động. Trung tâm điều hành: đọc lại vài log gần nhất để có dữ liệu ngay.
+capabilities.detect().catch(() => {});
+try {
+  for (const f of fs.readdirSync(LOGS).filter(n => /^run-.*\.ndjson$/.test(n)).sort().slice(-6)) activity.replay(path.join(LOGS, f));
+} catch {}
+
 server.listen(PORT, HOST, () => {
   if (!['127.0.0.1', 'localhost', '::1'].includes(HOST)) {
     console.log(`  [CẢNH BÁO] Đang mở ra mạng (HOST=${HOST}). Ai vào được mạng này đều thấy trang đăng nhập. Nên dùng SSH tunnel thay thế.`);
@@ -1135,6 +1300,8 @@ server.listen(PORT, HOST, () => {
   console.log('  Claude Code:            ' + CLAUDE_BIN);
   console.log('  Quyền agent:            ' + (PERMISSION_LEVEL === 'safe' ? 'safe (chỉ lệnh trong danh sách)' : 'full (mọi lệnh trừ danh sách cấm)'));
   console.log('  Tool Doctor tự sửa:     ' + (AUTO_FIX ? 'bật' : 'tắt'));
+  console.log('  Giới hạn:               ' + `ngân sách ${DAILY_BUDGET_USD > 0 ? '$' + DAILY_BUDGET_USD + '/ngày/dự án' : 'không đặt (DAILY_BUDGET_USD)'} · tối đa ${STEP_TIMEOUT_MIN} phút/lượt agent${STEP_MAX_TURNS ? ` · ${STEP_MAX_TURNS} lượt/bước` : ''}`);
+  console.log('  Trung tâm điều hành:    http://localhost:' + PORT + '/control');
   console.log('  Trình duyệt của agent:  ' + (!PLAYWRIGHT_MCP ? 'tắt (PLAYWRIGHT_MCP=off)' : PLAYWRIGHT_HEADED ? 'HIỆN cửa sổ (PLAYWRIGHT_HEADED=on)' : 'chạy ẩn (headless)'));
   console.log('  Claude token:           ' + (tokens.current() ? `đang dùng "${tokens.current().label}"` : 'CHƯA CÓ - điền vào .env hoặc thêm trong app'));
   console.log('');

@@ -33,3 +33,4 @@ Mỗi lệnh chạy riêng:
 6. Gọi thử 1 API qua frontend: `curl http://localhost:<FRONTEND_PORT>/api/...`
 Lỗi thì đọc `docker compose logs <service> --tail 100`, sửa, chạy lại. **Để các container chạy sẵn** sau khi kiểm tra
 xong, để người dùng mở được app ngay.
+- Gặp điều chưa rõ hoặc muốn làm khác spec/thiết kế/api-contract: tạo mục trong `inbox/` (câu hỏi gửi BA hoặc Leader, đề xuất gửi Leader, giả định) rồi làm tiếp theo đề xuất của mình. Không lặng lẽ làm khác tài liệu đã duyệt.
