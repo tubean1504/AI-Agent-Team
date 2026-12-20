@@ -74,14 +74,18 @@ Tên file trùng id: `bugs/BUG-001.json`, `bugs/BUG-002.json`... Nội dung (UTF
   "fixNote": "",
   "retest": "",
   "impact": null,
-  "lessonCheck": null
+  "lessonCheck": null,
+  "history": [{ "at": "2026-01-01T09:00:00Z", "by": "tester", "status": "open", "note": "báo lỗi" }]
 }
 ```
-- `status` (chữ thường): **open → assigned → fixed → verified**. Chưa đạt thì Tester đổi thành **reopened**.
+- `status` (chữ thường): **open** (mới báo) → **assigned** (Leader bàn giao dev) → **fixing** (dev đang sửa) → **fixed** (sửa xong, đợi test)
+  → **retesting** (Tester đang test lại) → **verified** (test đạt). Chưa đạt thì Tester đổi thành **reopened**.
+  Người dùng theo dõi trạng thái trực tiếp: **đổi ngay khi bắt đầu và khi xong từng bug**, không đợi cuối bước.
+- `history`: mỗi lần đổi `status` thêm một dòng `{ "at": "<giờ ISO>", "by": "<vai>", "status": "<trạng thái mới>", "note": "<ngắn gọn>" }` (không xoá dòng cũ).
   Leader có thể đặt **wontfix** nếu chấp nhận không sửa (ghi lý do trong `rootCause`).
 - `assignee`: `backend` hoặc `frontend` (Leader điền khi đổi sang `assigned`).
 - Mỗi người chỉ đổi phần của mình: Leader điền `rootCause`, `assignee`, `fixGuidance`, đổi open/reopened → assigned;
-  Dev điền `fixNote`, `impact` (skill `impact-analysis`) và `lessonCheck` (bài học: đã đối chiếu bài học cũ, rà chỗ lỗi tương tự, tạo/cập nhật bài học theo `docs/lessons/HUONG-DAN.md`), đổi assigned → fixed; Tester điền `retest`, đổi fixed → verified/reopened, tạo bug mới với `"status": "open"`.
+  Dev điền `fixNote`, `impact` (skill `impact-analysis`) và `lessonCheck` (bài học: đã đối chiếu bài học cũ, rà chỗ lỗi tương tự, tạo/cập nhật bài học theo `docs/lessons/HUONG-DAN.md`), đổi assigned → fixing (bắt đầu sửa) → fixed (sửa xong); Tester điền `retest`, đổi fixed → retesting (bắt đầu test) → verified/reopened, tạo bug mới với `"status": "open"`.
 - Đánh số tăng dần (xem các file đã có), không xoá bug cũ. Mỗi người chỉ sửa file bug của mình nên không giẫm chân nhau.
 - **`bugs.md` do công cụ tự sinh từ các file JSON để người dùng đọc. Không sửa `bugs.md`.**
 - Sau mỗi bước công cụ kiểm tra lại: JSON sai định dạng, status/assignee sai sẽ bị trả về để sửa.

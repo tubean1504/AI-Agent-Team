@@ -33,8 +33,8 @@ const makePipeline = (ws, docs) => require('./pipeline')({
   workspace: ws, docsDir: docs, templateDir: path.join(ROOT, 'template'),
   // Phần mềm có trên máy: đưa vào prompt để agent chọn stack/lệnh phù hợp (capabilities.js)
   machinePrompt: () => capabilities.promptBlock(),
-  // MAX_FIX_ROUNDS: số vòng tối đa trước khi tạm dừng hỏi bạn (mặc định 10; 0 = không giới hạn, chạy đến khi hết bug)
-  maxRounds: /^\d+$/.test(String(process.env.MAX_FIX_ROUNDS || '').trim()) ? Number(process.env.MAX_FIX_ROUNDS) : 10,
+  // MAX_FIX_ROUNDS: số vòng tối đa trước khi tạm dừng hỏi bạn (mặc định 5; 0 = không giới hạn, chạy đến khi hết bug)
+  maxRounds: /^\d+$/.test(String(process.env.MAX_FIX_ROUNDS || '').trim()) ? Number(process.env.MAX_FIX_ROUNDS) : 5,
   reopenLimit: Math.max(1, Number(process.env.REOPEN_LIMIT) || 3),
   deploy: (process.env.DOCKER_DEPLOY || 'on').toLowerCase() !== 'off',
   gate: ['strict', 'warn', 'off'].includes(String(process.env.QUALITY_GATE).toLowerCase()) ? String(process.env.QUALITY_GATE).toLowerCase() : 'strict',
@@ -656,10 +656,12 @@ function runTeam(res, body, user) {
   // "/team ..." hoặc body.force = ép chạy cả đội.
   // Báo lỗi / fix bug (ở cả hai chế độ) → luồng sửa lỗi của đội (mode "bugfix") để không lọt bug.
   // "/nhanh ..." hoặc body.assistant = chỉ để Trợ lý làm.
-  let routed = null;
+  let routed = null, lite = false;
   if (mode === 'feature' || mode === 'chat') {
     const c = body.assistant ? { kind: 'small', forcedAssistant: true } : router.classify(message);
     message = router.stripForce(message) || message;
+    // "/gon ..." = luồng gọn (brief.md thay spec + thiết kế, Tester chỉ test main case, bỏ Docker)
+    if (c.flow === 'lite') lite = true;
     if (c.forced || body.force) mode = 'feature';
     else if (c.forcedAssistant) mode = 'chat';
     else if (ROUTER && c.kind === 'bug') { mode = 'bugfix'; routed = { ...c, message }; }
@@ -692,7 +694,7 @@ function runTeam(res, body, user) {
     } else {
       st = mode === 'onboard'
         ? pipeline.create(`Phân tích dự án có sẵn: đọc cấu trúc code và viết spec tổng quan (${pipeline.OVERVIEW_FILES.structure}, ${pipeline.OVERVIEW_FILES.spec})${message ? `\nGhi chú của người dùng: ${message}` : ''}`, user, 'onboard')
-        : pipeline.create(message, user, mode === 'bugfix' ? 'bugfix' : 'feature');
+        : pipeline.create(message, user, mode === 'bugfix' ? 'bugfix' : lite ? 'lite' : 'feature');
     }
     return startJob(res, { kind: 'run', user, overBudget, run: ctx => {
       if (routed) ctx.send({ type: 'routed', kind: routed.kind, reason: routed.reason, message: routed.message });
@@ -738,7 +740,8 @@ function stageView(st) {
 }
 function controlOverview(slugParam) {
   const features = pipeline.list().filter(x => x.status !== 'legacy').slice(0, 15).map(f => ({ slug: f.slug, task: String(f.task || '').split('\n')[0].slice(0, 120), status: f.status, updatedAt: f.updatedAt }));
-  const slug = slugParam || features[0]?.slug || null;
+  // slug của dự án khác (vừa đổi dự án) hoặc đã bị xoá → dùng tính năng mới nhất
+  const slug = (slugParam && pipeline.load(slugParam) ? slugParam : null) || features[0]?.slug || null;
   const st = slug ? pipeline.load(slug) : null;
   const live = current && current.kind === 'run' && activity.current() === slug;
   const snap = slug ? activity.snapshot(slug) : null;
@@ -837,7 +840,7 @@ function buildOptimizePrompt(body, backupDir) {
     `- Thư mục dự án của đội agent (WORKSPACE): ${WORKSPACE}`,
     `- Thư mục tài liệu của đội (ngoài dự án: features/<slug>/, lessons/, overview/): ${DOCS}`,
     `- Bản sao lưu trước khi sửa: ${rel(backupDir)}`,
-    `- Cấu hình hiện tại: MAX_FIX_ROUNDS=${process.env.MAX_FIX_ROUNDS || '(mặc định 10)'}, CONTEXT_RESET_TOKENS=${process.env.CONTEXT_RESET_TOKENS || '(mặc định 120000)'}, QUALITY_GATE=${process.env.QUALITY_GATE || 'strict'}, MODEL_PRESET=${MODEL_PRESET}, model: ${['LEADER', 'BA', 'BACKEND', 'FRONTEND', 'TESTER', 'DEVOPS', 'REVIEWER'].map(a => `${a}=${modelFor(a.toLowerCase()) || 'mặc định'}`).join(', ')}, REVIEW_GATE=${process.env.REVIEW_GATE ?? 'ba,design'}, DOC_REVIEW=${process.env.DOC_REVIEW || 'warn'}`,
+    `- Cấu hình hiện tại: MAX_FIX_ROUNDS=${process.env.MAX_FIX_ROUNDS || '(mặc định 5)'}, CONTEXT_RESET_TOKENS=${process.env.CONTEXT_RESET_TOKENS || '(mặc định 120000)'}, QUALITY_GATE=${process.env.QUALITY_GATE || 'strict'}, MODEL_PRESET=${MODEL_PRESET}, model: ${['LEADER', 'BA', 'BACKEND', 'FRONTEND', 'TESTER', 'DEVOPS', 'REVIEWER'].map(a => `${a}=${modelFor(a.toLowerCase()) || 'mặc định'}`).join(', ')}, REVIEW_GATE=${process.env.REVIEW_GATE ?? 'ba,design'}, DOC_REVIEW=${process.env.DOC_REVIEW || 'warn'}`,
     '',
     'Kết thúc bằng báo cáo ngắn tiếng Việt: top chỗ tốn token, đã tối ưu gì (file), đề xuất người dùng tự làm, ước tính tiết kiệm.',
   ].filter(Boolean).join('\n');
@@ -1034,12 +1037,21 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && (url.pathname === '/' || url.pathname === '/index.html')) {
       return serveFile(res, path.join(ROOT, 'public', 'index.html'), 'text/html');
     }
-    // ----- Lịch sử làm việc của agent (mở ở tab mới khi bấm vào agent) -----
+    // ----- Lịch sử làm việc của agent: đã gộp vào Trung tâm điều hành (#agent/<tên>/<tab>), link cũ chuyển hướng -----
     if (req.method === 'GET' && (url.pathname === '/agent' || url.pathname === '/agent.html')) {
-      return serveFile(res, path.join(ROOT, 'public', 'agent.html'), 'text/html');
+      const a = /^[a-z]{2,10}$/.test(url.searchParams.get('a') || '') ? url.searchParams.get('a') : 'ba';
+      const tab = { history: 'history', work: 'work', lessons: 'lessons' }[url.searchParams.get('tab')] || 'docs';
+      const slug = /^[\w.-]+$/.test(url.searchParams.get('slug') || '') ? url.searchParams.get('slug') : '';
+      res.writeHead(302, { Location: `/control${slug ? '?slug=' + encodeURIComponent(slug) : ''}#agent/${a}/${tab}` });
+      return res.end();
     }
     if (req.method === 'GET' && url.pathname === '/api/agent-history') {
       try { return json(res, 200, agentHistory.agentHistory(String(url.searchParams.get('agent') || ''), String(url.searchParams.get('slug') || ''))); }
+      catch (e) { return json(res, 400, { error: e.message }); }
+    }
+    // Danh sách bug + trạng thái của một tính năng (tab "Bug" của Tester, tự làm mới)
+    if (req.method === 'GET' && url.pathname === '/api/bugs') {
+      try { return json(res, 200, agentHistory.bugsView(String(url.searchParams.get('slug') || ''))); }
       catch (e) { return json(res, 400, { error: e.message }); }
     }
     if (req.method === 'GET' && url.pathname === '/api/agent-history/diff') {

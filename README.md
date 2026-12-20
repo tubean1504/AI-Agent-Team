@@ -185,7 +185,7 @@ Tester test → có bug ─► Leader: root cause + giao đúng người ─► 
 - Sau khi sửa, Backend/Frontend **bắt buộc** đánh giá ảnh hưởng (skill `impact-analysis`): đã sửa file/hàm nào, chức năng nào
   có thể bị ảnh hưởng, mức rủi ro, test case cần chạy lại. App kiểm tra; thiếu thì trả lại dev.
 - Tester dựa vào đánh giá đó để chọn test chạy lại (rủi ro cao trước) và ghi bảng vào `test-report.md`.
-- **Chốt an toàn** (tạm dừng, bấm ▶ Tiếp tục để chạy tiếp): quá `MAX_FIX_ROUNDS` vòng (mặc định 10, `0` = không giới hạn),
+- **Chốt an toàn** (tạm dừng, bấm ▶ Tiếp tục để chạy tiếp): quá `MAX_FIX_ROUNDS` vòng (mặc định 5, `0` = không giới hạn),
   hoặc một bug bị mở lại `REOPEN_LIMIT` lần (mặc định 3), thường là dấu hiệu cần bạn quyết định.
 
 ## Phân loại yêu cầu (đỡ tốn token)

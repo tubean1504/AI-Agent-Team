@@ -1,7 +1,8 @@
 // Bộ điều phối đội agent: mỗi thành viên là một session Claude riêng, bàn giao bằng tài liệu.
 //
-//  BA (spec) → Leader (thiết kế hệ thống + DB + API + plan) → Backend ‖ Frontend (build)
-//  → Frontend (tích hợp) → Tester (test) → [Leader triage → Dev fix → Tester retest] × MAX_ROUNDS
+//  BA (spec) → Leader review spec (→ BA sửa nếu cần) → Leader (thiết kế hệ thống + DB + API + plan) → Backend ‖ Frontend (build)
+//  → Frontend (tích hợp) → Tester viết test case → Leader review test case độc lập → Tester chạy test
+//  → [Leader triage → Dev fix → Tester retest] × MAX_ROUNDS
 //  → DevOps (Docker: mysql + backend + frontend, chạy thử) → Leader (summary)
 //
 // Sau mỗi bước công cụ TỰ KIỂM TRA (verify): đủ tài liệu, tài liệu không rỗng, file bug đúng định dạng,
@@ -20,19 +21,26 @@ const approvalsOf = require('./approvals');
 const lessonsOf = require('./lessons');
 const profiles = require('./profile');
 
-const STAGES = ['ba', 'design', 'build', 'integrate', 'test', 'fixloop', 'deploy', 'summary'];
+const STAGES = ['ba', 'specreview', 'design', 'build', 'integrate', 'testplan', 'tcreview', 'test', 'fixloop', 'deploy', 'summary'];
 // Luồng sửa lỗi (người dùng báo lỗi / fix bug): Tester tái hiện → [Leader triage → Dev fix → Tester retest] → Leader tổng kết
 // Luồng nhận dự án có sẵn (thêm dự án đã có code): Leader đọc cấu trúc code → BA viết spec tổng quan của cả dự án (docs/overview/)
-const FLOWS = { feature: STAGES, bugfix: ['report', 'fixloop', 'summary'], onboard: ['scan', 'overview'] };
+// Luồng gọn (tính năng nhỏ, "/gon ..."): Leader viết một brief.md (spec + thiết kế gọn) → build → Tester chỉ test main case; bỏ Docker
+const FLOWS = { feature: STAGES, bugfix: ['report', 'fixloop', 'summary'], onboard: ['scan', 'overview'], lite: ['brief', 'build', 'integrate', 'test', 'fixloop', 'summary'] };
+// Dòng kết luận bắt buộc trong spec-review.md / tc-review.md
+const VERDICT_RE = /K[ếe]t lu[ậa]n\s*:?\s*\**\s*(ĐẠT|DAT|CẦN SỬA|CAN SUA)/i;
+const verdictOf = txt => { const m = String(txt || '').match(VERDICT_RE); return m ? (/^(ĐẠT|DAT)$/i.test(m[1]) ? 'pass' : 'fix') : null; };
 // Tài liệu tổng quan dự án (dùng chung mọi tính năng), tính từ thư mục gốc dự án
 // (đường dẫn tính từ thư mục tài liệu <DOCS>)
 const OVERVIEW_DIR = 'overview';
 const OVERVIEW_FILES = { structure: `${OVERVIEW_DIR}/code-structure.md`, spec: `${OVERVIEW_DIR}/spec-overview.md` };
 const fwd = p => String(p).replace(/\\/g, '/');
 const stagesOf = st => FLOWS[st.flow] || STAGES;
+const isLite = st => st.flow === 'lite';
 const LABEL = { ba: 'BA', leader: 'Leader', backend: 'Backend', frontend: 'Frontend', tester: 'Tester', devops: 'DevOps' };
 const OPEN = new Set(['open', 'reopened']);
-const PENDING = new Set(['open', 'reopened', 'assigned', 'fixed']);
+const PENDING = new Set(['open', 'reopened', 'assigned', 'fixing', 'fixed', 'retesting']);
+const TO_FIX = new Set(['assigned', 'fixing']);     // dev cần sửa (fixing: dừng giữa bước sửa thì sửa tiếp)
+const TO_RETEST = new Set(['fixed', 'retesting']);  // Tester cần test lại
 const MIN_DOC_BYTES = 80;
 
 class StageError extends Error {}
@@ -47,7 +55,7 @@ function slugify(text) {
 }
 
 module.exports = function createPipeline({
-  workspace, templateDir, docsDir = path.join(workspace, 'docs'), maxRounds = 10, deploy = true,
+  workspace, templateDir, docsDir = path.join(workspace, 'docs'), maxRounds = 5, deploy = true,
   gate = 'strict', gateRetries = 1, gateTimeoutMin = 10, reopenLimit = 3, contextReset = 120000,
   // Điểm dừng duyệt: sau các bước này tạm dừng chờ người dùng duyệt (hoặc góp ý để làm lại) rồi mới chạy tiếp
   reviewGate = [],
@@ -125,8 +133,19 @@ module.exports = function createPipeline({
   const PART_LABEL = k => (k === 'frontend' && prof().type === 'mobile' ? 'App mobile (frontend)' : LABEL[k]);
   // Tài liệu người dùng cần xem ở mỗi điểm dừng duyệt ("@/..." = tính từ thư mục gốc dự án)
   const REVIEW_FILES = {
-    ba: ['spec.md', 'spec-diagram.md', 'review-ba.md', '@/.aidt/project.json'],
+    ba: ['spec.md', 'spec-diagram.md', 'spec-review.md', 'review-ba.md', '@/.aidt/project.json'],
+    brief: ['brief.md', '@/.aidt/project.json'],
     design: ['system-design.md', 'db-design.md', 'db-diagram.md', 'api-contract.md', 'plan.md', 'review-design.md'],
+  };
+  // Một bước có thể gồm nhiều lượt agent (key trong st.completed): làm lại bước thì xoá hết
+  const STAGE_KEYS = { specreview: ['specreview', 'specfix'] };
+  // Điểm dừng duyệt sau bước vừa xong (null = không dừng):
+  // luồng đầy đủ duyệt spec SAU khi Leader review (người dùng xem cả spec-review.md); luồng gọn duyệt brief.md nếu có bật duyệt ba/design
+  const gateOf = (st, done) => {
+    if (done === 'ba' && stagesOf(st).includes('specreview')) return null;
+    if (done === 'specreview') return reviewGate.includes('ba') ? 'ba' : null;
+    if (done === 'brief') return reviewGate.includes('ba') || reviewGate.includes('design') ? 'brief' : null;
+    return reviewGate.includes(done) ? done : null;
   };
   // Số liệu cho eval (eval.js đọc từ pipeline.json)
   const M = st => {
@@ -376,6 +395,11 @@ module.exports = function createPipeline({
       const name = nameOf(f);
       if (!fs.existsSync(p) || fs.statSync(p).mtimeMs < startedAt - 1000) problems.push(`Chưa cập nhật \`${name}\` trong bước này`);
     }
+    // Bước review (spec / test case): file phải có dòng "Kết luận: ĐẠT" hoặc "Kết luận: CẦN SỬA"
+    for (const f of opts.verdict || []) {
+      const p = absOf(st.slug, f);
+      if (fs.existsSync(p) && !verdictOf(fs.readFileSync(p, 'utf8'))) problems.push(`\`${nameOf(f)}\` thiếu dòng kết luận: ghi đúng một dòng "Kết luận: ĐẠT" hoặc "Kết luận: CẦN SỬA"`);
+    }
     if (opts.profile) {
       const pr = profiles.read(workspace);
       if (!pr.exists) problems.push('Thiếu file `.aidt/project.json` (hồ sơ dự án)');
@@ -396,13 +420,30 @@ module.exports = function createPipeline({
       if (!['low', 'medium', 'high'].includes(String(im.risk || '').toLowerCase())) problems.push(`${id}: "impact.risk" phải là low, medium hoặc high`);
       if (!Array.isArray(im.retestCases) || !im.retestCases.length) problems.push(`${id}: "impact.retestCases" phải liệt kê test case Tester cần chạy lại`);
       if (!Array.isArray(im.changed) || !im.changed.length) problems.push(`${id}: "impact.changed" phải liệt kê file/hàm đã sửa`);
+      if (!Array.isArray(im.affectedFeatures) || !im.affectedFeatures.length) problems.push(`${id}: "impact.affectedFeatures" phải liệt kê TOÀN BỘ tính năng/màn hình/luồng nghiệp vụ bị ảnh hưởng (kể cả tính năng khác dùng chung code), để Tester và BA cover khi test`);
+      if (String(bug.fixNote || '').trim().length < 30) problems.push(`${id}: "fixNote" phải ghi rõ nguyên nhân thực tế, cách tái hiện và cách đã sửa`);
       // Bài học: đã đối chiếu bài học cũ, rà chỗ lỗi tương tự, tạo/cập nhật bài học (docs/lessons/HUONG-DAN.md)
       problems.push(...lessons.checkBug(bug, st.slug, agent));
+    }
+    // Bước triage: bug đã bàn giao phải ghi rõ nguyên nhân, cách tái hiện, cách fix
+    for (const id of opts.triageBugs || []) {
+      const bug = allBugs.find(x => x.id === id);
+      if (!bug || !TO_FIX.has(bug.status)) continue;
+      const need = { rootCause: 'nguyên nhân gốc (có bằng chứng: file/dòng, log)', reproduce: 'cách tái hiện đã xác nhận (bước, dữ liệu, kết quả sai)', fixGuidance: 'cách fix (sửa ở đâu, hướng sửa, test cần thêm)' };
+      for (const [k, what] of Object.entries(need)) if (String(bug[k] || '').trim().length < 15) problems.push(`${id}: "${k}" phải ghi rõ ${what}`);
+    }
+    // Bước retest: mỗi bug đã sửa phải có kết luận (verified / reopened), không để "fixed"/"retesting"
+    for (const id of opts.retestBugs || []) {
+      const bug = allBugs.find(x => x.id === id);
+      if (bug && TO_RETEST.has(bug.status)) problems.push(`${id}: chưa có kết quả test lại (đang là "${bug.status}"): đạt → "verified", chưa đạt → "reopened", điền "retest" kèm bằng chứng`);
     }
     if (opts.fixBugs?.length) {
       problems.push(...lessons.formatProblems(agent));
       try { lessons.render(); } catch {}
     }
+    // Lịch sử trạng thái: agent đổi status mà chưa ghi "history" thì công cụ ghi thay (dev chỉ chạm bug của mình vì BE ‖ FE song song)
+    // (BA không đổi trạng thái bug và chạy song song với Leader ở bước review ảnh hưởng → không ghi thay)
+    try { if (agent !== 'ba') b.track(agent, ['backend', 'frontend'].includes(agent) ? x => x.assignee === agent : () => true); } catch {}
     b.render();
     // Hộp việc: file của agent này sai định dạng; bước xử lý hộp việc thì không còn mục "open" gửi vai đó
     const ib = inbox(st.slug), ibr = ib.read();
@@ -449,6 +490,7 @@ module.exports = function createPipeline({
       machinePrompt(),
       '',
       overviewHint(st),
+      isLite(st) ? `# LUỒNG GỌN (tính năng nhỏ)\nTính năng này chạy luồng gọn: KHÔNG có spec.md, spec-diagram.md, system-design.md, db-design.md, db-diagram.md, api-contract.md, plan.md riêng. Mọi thứ (mục tiêu, AC, main case, dữ liệu, API, chia việc) nằm trong \`${relDir(st.slug)}/brief.md\`; vai trò nhắc tới các file trên thì hiểu là mục tương ứng trong brief.md (đổi API thì sửa mục API trong brief.md). Không vẽ sơ đồ trừ khi thật cần.\n` : '',
       INBOX_HOW(st, agent),
       inboxAnswers(st, agent),
       st.resumed ? '\n(TIẾP TỤC) Lần trước bước này bị gián đoạn. Kiểm tra những gì đã có rồi làm nốt, không làm lại từ đầu.\n' : '',
@@ -540,11 +582,42 @@ module.exports = function createPipeline({
     return d.count ? `\n\nLỖI HAY LẶP LẠI của ${LABEL[agent]} (từ bài học ở ${lessons.rel}/), tránh mắc lại khi viết code:\n${d.text}` : '';
   };
 
-  const BUG_HOW = (dir, who) => `Mỗi lỗi là một file mới \`${dir}/bugs/BUG-xxx.json\` (số tiếp theo sau các file đã có) đúng mẫu trong CLAUDE.md, \`"status": "open"\`, \`"reporter": "${who}"\`.`;
+  const BUG_HOW = (dir, who) => `Mỗi lỗi là một file mới \`${dir}/bugs/BUG-xxx.json\` (số tiếp theo sau các file đã có) đúng mẫu trong CLAUDE.md, \`"status": "open"\`, \`"reporter": "${who}"\`, \`"history": [{"at": "<giờ ISO>", "by": "${who}", "status": "open", "note": "báo lỗi"}]\`.`;
+  // Mỗi lần đổi trạng thái bug: thêm một dòng vào "history" (Trung tâm điều hành hiển thị dòng thời gian của từng bug)
+  const BUG_LOG = who => `Mỗi lần đổi trạng thái thêm một dòng vào mảng "history" của bug: {"at": "<giờ ISO>", "by": "${who}", "status": "<trạng thái mới>", "note": "<ngắn gọn>"}.`;
 
   // ---------- các bước ----------
   // Chạy lại (phân tích lại): tài liệu cũ đã có → cập nhật cho khớp code hiện tại, giữ phần còn đúng
   const again = f => (fs.existsSync(path.join(docsDir, f)) ? `\n(PHÂN TÍCH LẠI) \`${D}/${f}\` đã có từ lần trước: đọc nó, đối chiếu với code hiện tại rồi CẬP NHẬT (giữ phần còn đúng, sửa phần đã thay đổi, ghi ngày cập nhật ở đầu file), không viết lại từ đầu.` : '');
+
+  // Hồ sơ dự án chưa có / lỗi → giao agent bước đầu (BA, hoặc Leader ở luồng gọn) tạo .aidt/project.json
+  function profileTaskOf() {
+    const pr = profiles.read(workspace);
+    const needProfile = !pr.exists || pr.error;
+    const profileTask = needProfile
+      ? `\n\nDỰ ÁN CHƯA CÓ HỒ SƠ (.aidt/project.json${pr.error ? `, file hiện tại lỗi: ${pr.error}` : ''}). Xem codebase hiện có + yêu cầu rồi tạo file \`.aidt/project.json\` (JSON) để công cụ chọn đúng các bước và cách kiểm thử:\n` +
+        '```json\n{ "type": "fullstack | api-only | frontend-only | bot | mobile | library",\n  "parts": { "backend": "<thư mục, vd backend | apps/api | . | null nếu không có>", "frontend": "<thư mục, vd frontend | mobile | null>" },\n  "tester": "web | api | mobile | cli", "deploy": true, "db": "mysql | postgres | sqlite | none",\n  "stack": "<vd Laravel 11 + Vue 3>", "notes": "<điều đặc biệt của dự án>" }\n```\n' +
+        `Ý nghĩa loại: ${Object.entries(profiles.TYPES).map(([k, v]) => `${k} = ${v.label}`).join('; ')}. Chỉ ghi các trường khác mặc định của loại đã chọn. Code đã có sẵn thì ghi đúng thư mục thật. Người dùng sẽ duyệt file này cùng spec.`
+      : '';
+    return { needProfile, profileTask };
+  }
+
+  // Đọc file review (spec-review.md / tc-review.md): kết luận + đếm nhận xét theo cột "Loại" và "Mức" để báo lên khung chat
+  function reviewOf(st, file) {
+    let txt = '';
+    try { txt = fs.readFileSync(path.join(dirOf(st.slug), file), 'utf8'); } catch {}
+    const count = {}, levels = {};
+    for (const line of txt.split('\n')) {
+      const c = line.split('|').map(x => x.trim());
+      if (c.length < 5 || !/^\d+$/.test(c[1])) continue;
+      const kind = c[2].toLowerCase().replace(/[*`]/g, '');
+      if (kind) count[kind] = (count[kind] || 0) + 1;
+      const lv = (c[3].match(/high|medium|low/i) || [])[0];
+      if (lv) levels[lv.toLowerCase()] = (levels[lv.toLowerCase()] || 0) + 1;
+    }
+    const text = [Object.entries(count).map(([k, n]) => `${n} ${k}`).join(', '), levels.high ? `${levels.high} mức high` : ''].filter(Boolean).join(' · ');
+    return { verdict: verdictOf(txt), count, levels, text };
+  }
 
   const STEP = {
     // ---------- luồng nhận dự án có sẵn ----------
@@ -588,16 +661,52 @@ module.exports = function createPipeline({
         ['test-report.md'], { minBugs: 1 });
     },
     async ba(ctx, st) {
-      const pr = profiles.read(workspace);
-      const needProfile = !pr.exists || pr.error;
-      const profileTask = needProfile
-        ? `\n\nDỰ ÁN CHƯA CÓ HỒ SƠ (.aidt/project.json${pr.error ? `, file hiện tại lỗi: ${pr.error}` : ''}). Xem codebase hiện có + yêu cầu rồi tạo file \`.aidt/project.json\` (JSON) để công cụ chọn đúng các bước và cách kiểm thử:\n` +
-          '```json\n{ "type": "fullstack | api-only | frontend-only | bot | mobile | library",\n  "parts": { "backend": "<thư mục, vd backend | apps/api | . | null nếu không có>", "frontend": "<thư mục, vd frontend | mobile | null>" },\n  "tester": "web | api | mobile | cli", "deploy": true, "db": "mysql | postgres | sqlite | none",\n  "stack": "<vd Laravel 11 + Vue 3>", "notes": "<điều đặc biệt của dự án>" }\n```\n' +
-          `Ý nghĩa loại: ${Object.entries(profiles.TYPES).map(([k, v]) => `${k} = ${v.label}`).join('; ')}. Chỉ ghi các trường khác mặc định của loại đã chọn. Code đã có sẵn thì ghi đúng thư mục thật. Người dùng sẽ duyệt file này cùng spec.`
-        : '';
+      const { needProfile, profileTask } = profileTaskOf();
       await runStage(ctx, st, 'ba', 'ba', 'Phân tích yêu cầu → spec.md + sơ đồ spec',
         'Đọc task.md và codebase hiện có. Viết spec.md theo mẫu trong vai trò (đủ AC, main case, edge case, dữ liệu & rule nghiệp vụ). Sau đó dùng skill `mermaid-diagrams` vẽ spec-diagram.md (tổng quan chức năng, luồng nghiệp vụ, màn hình & điều hướng, vòng đời trạng thái, tuần tự) để người dùng review nhanh.' + profileTask,
         needProfile ? ['spec.md', 'spec-diagram.md', '@/.aidt/project.json'] : ['spec.md', 'spec-diagram.md'], { review: 'ba', profile: needProfile });
+    },
+    // Leader review spec độc lập (session Leader, model mạnh hơn reviewer haiku): CẦN SỬA → BA sửa một lượt
+    async specreview(ctx, st) {
+      const dir = relDir(st.slug);
+      await runStage(ctx, st, 'leader', 'specreview', 'Review spec của BA → spec-review.md',
+        `REVIEW SPEC ĐỘC LẬP trước khi thiết kế. Đọc ${dir}/task.md (yêu cầu gốc), ${dir}/spec.md, ${dir}/spec-diagram.md và code liên quan. KHÔNG sửa spec (BA sửa), KHÔNG thiết kế ở bước này.\n` +
+        `Rà theo checklist, mỗi vấn đề ghi bằng chứng (mục/FR/AC cụ thể):\n` +
+        `1. Đủ yêu cầu: mọi ý trong task.md có FR + AC tương ứng; không thêm phạm vi người dùng không yêu cầu.\n` +
+        `2. Đúng: AC không mâu thuẫn nhau / với luồng nghiệp vụ / với dữ liệu; rule nghiệp vụ hợp lý với domain và code hiện có.\n` +
+        `3. Kiểm chứng được: mỗi AC có input + kết quả mong đợi rõ (Tester viết được test case mà không phải đoán).\n` +
+        `4. Thiếu sót hay gặp: phân quyền, validate (giới hạn độ dài, định dạng, bắt buộc), trạng thái rỗng/lỗi/loading, dữ liệu trùng, xoá khi đang được dùng, phân trang/sắp xếp, đồng thời.\n` +
+        `5. Đủ để thiết kế: mục dữ liệu đủ thực thể, field, kiểu, ràng buộc, quan hệ; yêu cầu phi chức năng có số liệu.\n` +
+        `Viết ${dir}/spec-review.md gồm:\n` +
+        `- Bảng nhận xét \`| # | Loại | Mức | Mục spec | Nhận xét (vì sao chưa hợp lý, bằng chứng) | Đề xuất sửa (viết sẵn nội dung FR/AC/rule thay thế) |\`. ` +
+        `Loại: "không hợp lý" (rule/luồng trái nghiệp vụ, khó dùng, không khả thi kỹ thuật) · "thiếu" · "mâu thuẫn" · "không kiểm chứng được" · "thừa phạm vi". Mức: high (dev/tester sẽ làm sai) / medium / low. Đề xuất phải cụ thể để BA chép vào spec được.\n` +
+        `- Mục "Điểm tốt" (1–3 dòng) và mục "Câu hỏi cho người dùng" (nếu có).\n` +
+        `- Cuối file đúng MỘT dòng \`Kết luận: ĐẠT\` (không có lỗi high) hoặc \`Kết luận: CẦN SỬA\`. ` +
+        `Điều chỉ người dùng trả lời được thì tạo mục inbox gửi user thay vì đoán.`,
+        ['spec-review.md'], { verdict: ['spec-review.md'], fresh: ['spec-review.md'] });
+      const rv = reviewOf(st, 'spec-review.md');
+      if (rv.verdict !== 'fix') {
+        ctx.send({ type: 'note', agent: 'leader', tone: 'good', text: `✅ Leader review spec: ĐẠT${rv.text ? ` (góp ý: ${rv.text})` : ''}. Xem spec-review.md` });
+        return;
+      }
+      ctx.send({ type: 'note', agent: 'leader', tone: 'error', text: `✏️ Leader review spec: CẦN SỬA (${rv.text || 'xem spec-review.md'}) → BA sửa spec theo spec-review.md.` });
+      await runStage(ctx, st, 'ba', 'specfix', 'Sửa spec theo review của Leader',
+        `Leader vừa review spec và kết luận CẦN SỬA: đọc ${dir}/spec-review.md. Sửa ${dir}/spec.md (và spec-diagram.md nếu liên quan) cho từng vấn đề high/medium. Không đồng ý điểm nào thì giữ nguyên và nêu lý do. ` +
+        `Cuối ${dir}/spec-review.md thêm mục "## Phản hồi của BA": bảng \`| # | Đã sửa / Không sửa | Ghi chú (mục đã sửa hoặc lý do) |\`. Không sửa phần review của Leader.`,
+        ['spec.md'], { fresh: ['spec.md'] });
+    },
+    // Luồng gọn: Leader viết một tài liệu brief.md thay cho spec + thiết kế + plan
+    async brief(ctx, st) {
+      const { needProfile, profileTask } = profileTaskOf();
+      const dir = relDir(st.slug);
+      await runStage(ctx, st, 'leader', 'brief', 'Viết brief gọn (spec + thiết kế) → brief.md',
+        `LUỒNG GỌN cho tính năng nhỏ: bạn thay cả BA lẫn bước thiết kế, viết MỘT file ${dir}/brief.md ngắn gọn nhưng đủ để ${partsOn().map(PART_LABEL).join(' và ')} làm đúng ngay và Tester test được. Đọc task.md và code liên quan (Grep, không đọc cả dự án).\n` +
+        `Các mục của brief.md:\n` +
+        `1. Mục tiêu & phạm vi (trong / ngoài phạm vi)\n2. Acceptance Criteria: AC-01… dạng Given / When / Then, kiểm chứng được\n3. Main case: MC-01… (bước, dữ liệu, kết quả mong đợi): Tester sẽ chỉ test các main case này\n` +
+        `4. Dữ liệu: bảng/cột/migration thay đổi (không đổi thì ghi "không đổi database")\n5. API: mỗi endpoint mới/đổi: method, path, request, response mẫu, mã lỗi: đây là contract chung cho BE và FE\n` +
+        `6. Giao diện: màn hình/component thay đổi, trạng thái loading/rỗng/lỗi\n7. Chia việc ${partsOn().map(PART_LABEL).join(' / ')} + lệnh test của mỗi phần (chạy một lần rồi thoát)\n8. Giả định & câu hỏi mở\n` +
+        `Không vẽ sơ đồ trừ khi thật cần (tối đa một sơ đồ mermaid). Nếu thấy yêu cầu thực ra LỚN (nhiều module, nhiều bảng mới, quá ~5 endpoint, đổi kiến trúc), ghi ở đầu brief.md dòng "⚠️ Nên chạy cả đội (/team)" kèm lý do và tạo mục inbox gửi user (type "decision", blocking "none"), rồi vẫn viết brief cho phần cốt lõi.` + profileTask,
+        needProfile ? ['brief.md', '@/.aidt/project.json'] : ['brief.md'], { profile: needProfile });
     },
     async design(ctx, st) {
       await runStage(ctx, st, 'leader', 'design', 'Thiết kế hệ thống, database, API, chia việc',
@@ -609,11 +718,11 @@ module.exports = function createPipeline({
       const p = prof();
       const tasks = [];
       if (on.includes('backend')) tasks.push(runStage(ctx, st, 'backend', 'build', p.type === 'library' ? 'Xây thư viện/CLI + test' : p.type === 'bot' ? 'Xây server bot (webhook) + test' : 'Xây API + database + unit test',
-        `Đọc spec.md, system-design.md, db-design.md, api-contract.md và phần Backend trong plan.md. Xây phần backend trong \`${p.parts.backend}/\` + test, chạy test cho pass, viết handoff-backend.md.` + repeatHint('backend'),
+        (isLite(st) ? 'Đọc brief.md (mục AC, Dữ liệu, API và phần Backend trong Chia việc).' : 'Đọc spec.md, system-design.md, db-design.md, api-contract.md và phần Backend trong plan.md.') + ` Xây phần backend trong \`${p.parts.backend}/\` + test, chạy test cho pass, viết handoff-backend.md.` + repeatHint('backend'),
         ['handoff-backend.md'], { gate: ['backend'] }));
       if (on.includes('frontend')) tasks.push(runStage(ctx, st, 'frontend', 'build', p.type === 'mobile' ? 'Xây app mobile (mock API) + test' : 'Xây giao diện (mock API) + unit test',
-        `Đọc spec.md, system-design.md, api-contract.md và phần Frontend trong plan.md. Xây ${p.type === 'mobile' ? 'app mobile' : 'giao diện'} trong \`${p.parts.frontend}/\`` +
-        (on.includes('backend') ? ' dùng mock theo api-contract' : ' (dự án không có backend trong repo: gọi API bên ngoài theo api-contract.md nếu có, hoặc dữ liệu cục bộ)') +
+        (isLite(st) ? 'Đọc brief.md (mục AC, API, Giao diện và phần Frontend trong Chia việc).' : 'Đọc spec.md, system-design.md, api-contract.md và phần Frontend trong plan.md.') + ` Xây ${p.type === 'mobile' ? 'app mobile' : 'giao diện'} trong \`${p.parts.frontend}/\`` +
+        (on.includes('backend') ? ` dùng mock theo ${isLite(st) ? 'mục API trong brief.md' : 'api-contract'}` : ' (dự án không có backend trong repo: gọi API bên ngoài theo api-contract.md nếu có, hoặc dữ liệu cục bộ)') +
         ', unit test main case, đảm bảo lệnh test/build của phần này pass, viết handoff-frontend.md.' + repeatHint('frontend'),
         ['handoff-frontend.md'], { gate: ['frontend'] }));
       await parallel(tasks);
@@ -627,10 +736,49 @@ module.exports = function createPipeline({
         `Đọc handoff-backend.md. Tắt mock, gắn API thật, chạy thử từng main case. Lỗi frontend tự sửa; lỗi nghi do backend/contract thì báo bug. ${BUG_HOW(relDir(st.slug), 'frontend')} Cập nhật handoff-frontend.md (mục "Tích hợp").`,
         ['handoff-frontend.md'], { fresh: ['handoff-frontend.md'], gate: ['frontend'] });
     },
+    // Tester viết test case TRƯỚC (chưa chạy) để Leader review độc lập
+    async testplan(ctx, st) {
+      const dir = relDir(st.slug);
+      await runStage(ctx, st, 'tester', 'testplan', 'Viết test case → testcases.md (chưa chạy)',
+        `Đọc spec.md (AC, main case, edge case), api-contract.md (mã lỗi, validate), db-design.md (ràng buộc dữ liệu), ${partsOn().map(k => `handoff-${k}.md`).join(', ')}. ` +
+        `Viết ${dir}/testcases.md theo vai trò (bảng TC: TC-ID, MC/AC, tiền điều kiện, bước, dữ liệu, kết quả mong đợi, ưu tiên). Kết quả mong đợi lấy từ SPEC/CONTRACT, không lấy từ hành vi code hiện tại. ` +
+        `Cuối file thêm "## Ma trận truy vết": bảng \`| AC/MC | TC |\` cho MỌI AC và MC trong spec (AC chưa có TC thì ghi "chưa có" + lý do). ` +
+        `Bước này CHỈ viết test case, CHƯA chạy test và chưa viết test tự động: Leader sẽ review độc lập testcases.md trước khi bạn chạy.`,
+        ['testcases.md'], { fresh: ['testcases.md'] });
+    },
+    // Leader review test case độc lập: tự liệt kê điều cần test từ spec rồi mới đối chiếu testcases.md
+    async tcreview(ctx, st) {
+      const dir = relDir(st.slug);
+      await runStage(ctx, st, 'leader', 'tcreview', 'Review test case của Tester → tc-review.md',
+        `REVIEW TEST CASE ĐỘC LẬP. KHÔNG sửa testcases.md (Tester sửa), không sửa code.\n` +
+        `1. Đọc spec.md, api-contract.md, db-design.md, plan.md TRƯỚC, tự liệt kê những gì phải test (mỗi AC/MC, edge case, mã lỗi trong contract, validate, phân quyền, ràng buộc dữ liệu, trạng thái rỗng/lỗi). Đừng xem testcases.md trước khi có danh sách này, để không bị dẫn dắt.\n` +
+        `2. Đối chiếu danh sách đó với ${dir}/testcases.md: TC nào thiếu, TC nào sai (kết quả mong đợi / tiền điều kiện / dữ liệu trái spec hoặc contract), TC trùng, TC không truy được về AC.\n` +
+        `3. Nếu test case đúng theo spec nhưng chính SPEC có vẻ sai/không hợp lý: ghi loại "spec sai" và tạo mục inbox gửi BA ("type": "question", "to": "ba") kèm đề xuất.\n` +
+        `Viết ${dir}/tc-review.md gồm:\n` +
+        `- Bảng \`| # | Loại | Mức | TC / AC | Nhận xét | Đề xuất (viết sẵn TC mới: bước, dữ liệu, kết quả mong đợi; hoặc kết quả mong đợi đúng) |\`. Loại: "thiếu" · "sai" · "trùng" · "không truy được AC" · "spec sai". Mức: high (bỏ lọt bug quan trọng hoặc test sai kết luận) / medium / low.\n` +
+        `- Bảng độ phủ \`| AC/MC | Số TC | Đủ? |\`.\n` +
+        `- Cuối file đúng MỘT dòng \`Kết luận: ĐẠT\` (không có lỗi high) hoặc \`Kết luận: CẦN SỬA\`.`,
+        ['tc-review.md'], { verdict: ['tc-review.md'], fresh: ['tc-review.md'] });
+      const rv = reviewOf(st, 'tc-review.md');
+      ctx.send({ type: 'note', agent: 'leader', tone: rv.verdict === 'fix' ? 'error' : 'good',
+        text: `${rv.verdict === 'fix' ? '✏️' : '✅'} Leader review test case: ${rv.verdict === 'fix' ? 'CẦN SỬA' : 'ĐẠT'}${rv.text ? ` (${rv.text})` : ''}. Xem tc-review.md${rv.verdict === 'fix' ? ', Tester sẽ sửa test case trước khi chạy' : ''}` });
+    },
     async test(ctx, st) {
-      await runStage(ctx, st, 'tester', 'test', 'Viết test case + kiểm thử',
-        `Đọc spec.md, api-contract.md, ${partsOn().map(k => `handoff-${k}.md`).join(', ')}. Viết testcases.md, chạy test theo cách kiểm thử trong HỒ SƠ DỰ ÁN, viết test-report.md. ${BUG_HOW(relDir(st.slug), 'tester')}`,
-        ['testcases.md', 'test-report.md']);
+      const dir = relDir(st.slug);
+      const has = f => fs.existsSync(path.join(dirOf(st.slug), f));
+      const rv = has('tc-review.md') ? reviewOf(st, 'tc-review.md') : null;
+      const fixTc = rv?.verdict === 'fix';
+      const body = isLite(st)
+        ? `LUỒNG GỌN: đọc brief.md, ${partsOn().map(k => `handoff-${k}.md`).join(', ')}. Viết testcases.md NGẮN: chỉ các MAIN CASE trong brief.md (mỗi MC một TC, thêm tối đa 1–2 case lỗi quan trọng nhất). Chạy đúng các TC đó theo cách kiểm thử trong HỒ SƠ DỰ ÁN: E2E cho main case; giao diện chỉ cần xem ở desktop 1280 và mobile 390, không bắt buộc so sánh ảnh và quét axe toàn bộ. Viết test-report.md ngắn. ${BUG_HOW(dir, 'tester')}`
+        : has('testcases.md')
+        ? (rv ? `Leader đã review độc lập ${dir}/testcases.md: đọc ${dir}/tc-review.md (kết luận: ${fixTc ? 'CẦN SỬA' : 'ĐẠT'}${rv.text ? `; ${rv.text}` : ''}). ` +
+            `${fixTc ? 'TRƯỚC KHI CHẠY, cập nhật' : 'Cập nhật'} testcases.md theo từng nhận xét (thêm TC thiếu, sửa TC sai, bỏ TC trùng, cập nhật ma trận truy vết); không đồng ý điểm nào thì giữ và nêu lý do. ` +
+            `Cuối tc-review.md thêm mục "## Phản hồi của Tester": bảng \`| # | Đã sửa / Không sửa | Ghi chú |\`. Không sửa phần review của Leader. Nhận xét loại "spec sai": test theo spec hiện tại và ghi chú trong test-report.md.\n`
+            : `testcases.md đã có: rà lại cho khớp spec rồi dùng tiếp, không viết lại từ đầu.\n`) +
+          `Sau đó chạy test theo cách kiểm thử trong HỒ SƠ DỰ ÁN (đủ các bước trong vai trò: kiểm tra trực quan, test tự động), viết test-report.md. ${BUG_HOW(dir, 'tester')}`
+        : `Đọc spec.md, api-contract.md, ${partsOn().map(k => `handoff-${k}.md`).join(', ')}. Viết testcases.md, chạy test theo cách kiểm thử trong HỒ SƠ DỰ ÁN, viết test-report.md. ${BUG_HOW(dir, 'tester')}`;
+      await runStage(ctx, st, 'tester', 'test', isLite(st) ? 'Test main case' : 'Kiểm thử theo test case đã review', body,
+        ['testcases.md', 'test-report.md'], fixTc ? { fresh: ['testcases.md', 'tc-review.md'] } : {});
     },
     async fixloop(ctx, st) {
       // Vòng lặp: Tester báo bug → Leader phân tích + giao → Dev sửa + đánh giá ảnh hưởng → Tester test lại theo đánh giá
@@ -647,7 +795,7 @@ module.exports = function createPipeline({
       const dir = relDir(st.slug);
       for (;;) {
         if (st.fixStep === 'check') {
-          // Bug chưa xong: open/reopened (cần Leader phân tích), assigned (chưa sửa), fixed (chưa kiểm lại)
+          // Bug chưa xong: open/reopened (cần Leader phân tích), assigned/fixing (chưa sửa xong), fixed/retesting (chưa kiểm lại)
           const all = parseBugs(st.slug);
           const pending = all.filter(b => PENDING.has(b.status));
           if (!pending.length) {
@@ -667,7 +815,7 @@ module.exports = function createPipeline({
           }
           st.round++;
           st.fixStep = all.some(b => OPEN.has(b.status)) ? 'triage'
-            : all.some(b => b.status === 'assigned') ? 'fix' : 'retest';
+            : all.some(b => TO_FIX.has(b.status)) ? 'fix' : 'retest';
           save(st);
           ctx.send({ type: 'round', round: st.round, max: Number.isFinite(roundCap(st)) ? roundCap(st) : null, bugs: pending.map(b => `${b.id} ${b.title} [${b.status}${st.reopens[b.id] ? `, mở lại ${st.reopens[b.id]} lần` : ''}]`) });
         }
@@ -675,12 +823,12 @@ module.exports = function createPipeline({
           const open = parseBugs(st.slug).filter(b => OPEN.has(b.status));
           const reopened = open.filter(b => b.status === 'reopened').map(b => `${b.id} (mở lại ${st.reopens[b.id] || 1} lần)`);
           await runStage(ctx, st, 'leader', 'triage', `Phân tích root cause ${open.map(b => b.id).join(', ')}`,
-            `Phân tích các bug open/reopened trong ${dir}/bugs/: ${open.map(b => b.id).join(', ')}. Với mỗi bug: tìm root cause có bằng chứng (đọc code, log, tái hiện nếu cần), điền "rootCause", "assignee" (${partsOn().join(' hoặc ')}: dự án này chỉ có ${partsOn().length > 1 ? 'hai phần này' : 'phần này'}), "fixGuidance", đổi "status": "assigned" (hoặc "wontfix" kèm lý do nếu chấp nhận không sửa). Nếu cần đổi api-contract.md thì cập nhật và ghi rõ.` +
+            `Phân tích các bug open/reopened trong ${dir}/bugs/: ${open.map(b => b.id).join(', ')}. Với mỗi bug: tái hiện và tìm root cause có bằng chứng (đọc code, log), ghi RÕ 3 phần cho dev: "rootCause" (nguyên nhân gốc: file/hàm/dòng, bằng chứng), "reproduce" (cách tái hiện đã xác nhận: bước, dữ liệu, kết quả sai), "fixGuidance" (cách fix: sửa ở đâu, hướng sửa, test cần thêm, chỗ khác có thể bị lỗi tương tự cần dev rà); điền "assignee" (${partsOn().join(' hoặc ')}: dự án này chỉ có ${partsOn().length > 1 ? 'hai phần này' : 'phần này'}), đổi "status": "assigned" (bàn giao dev; hoặc "wontfix" kèm lý do nếu chấp nhận không sửa) và thêm một dòng vào "history". Nếu cần đổi api-contract.md thì cập nhật và ghi rõ.` +
             (reopened.length ? ` Bug bị MỞ LẠI: ${reopened.join(', ')}: đọc "retest" của Tester và impact-round-${st.round - 1}-*.md để xác định sửa sai hướng hay đánh giá ảnh hưởng bỏ sót, ghi rõ trong fixGuidance.` : '') +
             ` Đối chiếu với BÀI HỌC đã có (${lessons.rel}/, bản đầy đủ trong file JSON); bug giống bài học nào thì ghi id bài học (vd BE-003) và cách sửa đã biết vào "fixGuidance":\n${lessonBlock(['backend', 'frontend'], { maxChars: 4000 })}\n` +
             (st.flow === 'bugfix' ? ` Đây là LUỒNG SỬA LỖI do người dùng báo (đọc ${dir}/task.md, ảnh đính kèm và test-report.md của Tester); thư mục này không có spec/thiết kế: tài liệu thiết kế nằm ở các thư mục tính năng khác trong ${D}/features/.` : '') +
             ` Viết triage-round-${st.round}.md.`,
-            [`triage-round-${st.round}.md`]);
+            [`triage-round-${st.round}.md`], { triageBugs: open.map(b => b.id) });
           const still = parseBugs(st.slug).filter(b => OPEN.has(b.status)).map(b => b.id);
           if (still.length) ctx.send({ type: 'note', agent: 'leader', tone: 'error', text: `Leader chưa xử lý: ${still.join(', ')} (vẫn open/reopened), sẽ xem lại ở vòng sau.` });
           st.fixStep = 'fix';
@@ -688,7 +836,7 @@ module.exports = function createPipeline({
         }
         if (st.fixStep === 'fix') {
           const groups = Object.fromEntries(partsOn().map(k => [k, []]));
-          for (const b of parseBugs(st.slug)) if (b.status === 'assigned' && groups[b.assignee]) groups[b.assignee].push(b.id);
+          for (const b of parseBugs(st.slug)) if (TO_FIX.has(b.status) && groups[b.assignee]) groups[b.assignee].push(b.id);
           // Ghi nhớ bug giao cho ai ở vòng này (để resume giữa chừng vẫn kiểm tra đúng)
           st.assigned = st.assigned || {};
           if (!st.assigned[st.round]) st.assigned[st.round] = groups;
@@ -697,14 +845,17 @@ module.exports = function createPipeline({
           lessons.ensureGuide();
           const tasks = Object.entries(plan).filter(([, ids]) => ids.length).map(([agent, ids]) =>
             runStage(ctx, st, agent, 'fix', `Sửa ${ids.join(', ')} + đánh giá ảnh hưởng`,
-              `Sửa các bug Leader giao cho bạn: ${ids.map(id => `${dir}/bugs/${id}.json`).join(', ')} ("status": "assigned", "assignee": "${agent}"). Đọc rootCause và fixGuidance; tái hiện, sửa, thêm test; điền "fixNote" và đổi "status": "fixed". Chạy lại test. Không sửa bug của người khác.\n` +
-              `TRƯỚC KHI SỬA, làm theo hướng dẫn bài học ${lessons.guide} (đọc một lần): (1) đối chiếu từng bug với BÀI HỌC đã có dưới đây (đọc file ${lessons.rel}/<id>.json nếu nghi giống); (2) rà code tìm chỗ khác bị lỗi tương tự (Grep theo dấu hiệu/từ khoá) và sửa luôn trong phạm vi code của bạn.\n` +
+              `Sửa các bug Leader giao cho bạn: ${ids.map(id => `${dir}/bugs/${id}.json`).join(', ')} ("assignee": "${agent}"). Đọc rootCause, reproduce và fixGuidance; tái hiện, sửa, thêm test. Chạy lại test. Không sửa bug của người khác.\n` +
+              `Điền "fixNote" ghi RÕ 3 phần: "Nguyên nhân: <nguyên nhân thực tế>. Tái hiện: <cách tái hiện / test bắt lỗi>. Cách sửa: <đã sửa gì, ở đâu>" (khác phân tích của Leader thì cập nhật cả "rootCause").\n` +
+              `TRẠNG THÁI BUG (người dùng theo dõi trực tiếp): làm từng bug một; BẮT ĐẦU sửa bug nào thì đổi ngay "status": "fixing" của bug đó, sửa xong (test pass) thì đổi "status": "fixed" (đợi test). ${BUG_LOG(agent)}\n` +
+              `TRƯỚC KHI SỬA, làm theo hướng dẫn bài học ${lessons.guide} (đọc một lần): đối chiếu từng bug với BÀI HỌC đã có dưới đây (đọc file ${lessons.rel}/<id>.json nếu nghi giống).\n` +
+              `SỬA XONG MỖI BUG: SCAN NGANG toàn bộ code của bạn tìm chỗ khác bị lỗi cùng dạng (Grep theo dấu hiệu, tên hàm, mẫu code, từ khoá của nguyên nhân gốc), sửa luôn trong phạm vi code của bạn và thêm test; ghi kết quả vào "lessonCheck.sameIssueElsewhere" (đã tìm gì, ở đâu, sửa thêm chỗ nào hoặc không còn chỗ nào). Chỗ thuộc phần người khác thì ghi rõ để Leader giao.\n` +
               `Bài học hiện có của bạn (lỗi lặp nhiều ở trên):\n${lessonBlock([agent], { maxChars: 5000 })}\n` +
               `SAU KHI SỬA: tạo bài học mới (id tiếp theo: ${lessons.nextId(agent)}) hoặc cập nhật bài học giống (tăng "occurrences", thêm "${st.slug}/BUG-xxx" vào "bugs", bổ sung dấu hiệu/phòng tránh), và điền "lessonCheck" (similar, action, lesson, sameIssueElsewhere, note) vào từng file bug đã sửa. Không sửa ${lessons.rel}/lessons.md (công cụ tự sinh).\n` +
-              `SAU KHI SỬA: dùng skill \`impact-analysis\` để đánh giá ảnh hưởng: viết ${dir}/impact-round-${st.round}-${agent}.md và điền "impact" (risk, changed, affected, contractChanged, retestCases, report) vào từng file bug đã sửa. Tester sẽ test lại dựa trên đánh giá này.`,
+              `SAU KHI SỬA: dùng skill \`impact-analysis\` để đánh giá ảnh hưởng: viết ${dir}/impact-round-${st.round}-${agent}.md và điền "impact" (risk, changed, affected, affectedFeatures, contractChanged, retestCases, report) vào từng file bug đã sửa (kể cả chỗ sửa thêm khi scan ngang). "affectedFeatures" = TOÀN BỘ tính năng/màn hình/luồng nghiệp vụ bị ảnh hưởng (tìm nơi dùng code đã sửa, kể cả tính năng khác trong ${D}/features/). Tester và BA dựa vào đây để test cover.`,
               [`impact-round-${st.round}-${agent}.md`], { gate: [agent], fixBugs: ids }));
           if (!tasks.length) {
-            const anyFixed = parseBugs(st.slug).some(b => b.status === 'fixed');
+            const anyFixed = parseBugs(st.slug).some(b => TO_RETEST.has(b.status));
             if (!anyFixed) {
               ctx.send({ type: 'note', agent: 'leader', tone: 'error', text: 'Leader chưa giao bug nào ("status": "assigned" + "assignee"). Quay lại để Leader xử lý.' });
               st.fixStep = 'check';
@@ -715,19 +866,50 @@ module.exports = function createPipeline({
             ctx.send({ type: 'assign', round: st.round, backend: plan.backend, frontend: plan.frontend });
             await parallel(tasks);
           }
+          st.fixStep = 'impactreview';
+          save(st);
+        }
+        // Review ĐỘC LẬP đánh giá ảnh hưởng của dev (song song, không đọc kết quả của nhau):
+        //  - Leader (kỹ thuật): kiểm lại bằng code thật → impact-review-round-N.md (Kết luận: ĐẠT / CẦN SỬA, chỗ sót, rủi ro đúng chưa)
+        //  - BA (nghiệp vụ): tính năng/luồng/AC bị ảnh hưởng → coverage-round-N.md (test case phải cover, kịch bản còn thiếu)
+        // Tester test lại theo cả hai. Luồng gọn: chỉ Leader. (fixStep 'coverage' = tên cũ của bước này)
+        if (st.fixStep === 'impactreview' || st.fixStep === 'coverage') {
+          const fixedBugs = parseBugs(st.slug).filter(b => TO_RETEST.has(b.status));
+          if (fixedBugs.length) {
+            const arr = v => (Array.isArray(v) ? v.join('; ') : String(v || ''));
+            const ids = fixedBugs.map(b => b.id).join(', ');
+            const list = fixedBugs.map(b => `  - ${b.id} ${b.title} [dev đánh giá rủi ro ${b.impact?.risk || '?'}${b.impact?.contractChanged ? ', ĐỔI CONTRACT' : ''}]: đã sửa: ${arr(b.impact?.changed) || '-'}; tính năng ảnh hưởng: ${arr(b.impact?.affectedFeatures) || '(dev chưa ghi)'}; chỗ ảnh hưởng: ${arr(b.impact?.affected) || '-'}; TC chạy lại: ${arr(b.impact?.retestCases) || '-'}`).join('\n');
+            const src = `Vòng sửa lỗi ${st.round}: dev đã sửa và tự đánh giá ảnh hưởng (${dir}/impact-round-${st.round}-*.md, "impact" và "lessonCheck.sameIssueElsewhere" trong ${dir}/bugs/*.json):\n${list}\n`;
+            const indep = `Đây là review ĐỘC LẬP: tự kiểm chứng, không tin đánh giá của dev là đủ, không đọc file review của người khác trong vòng này. Không sửa code, không đổi trạng thái bug.`;
+            const lr = `impact-review-round-${st.round}.md`, cov = `coverage-round-${st.round}.md`;
+            const tasks = [runStage(ctx, st, 'leader', 'impactreview', `Review độc lập đánh giá ảnh hưởng của dev (${ids})`,
+              src + `Với vai Leader (kỹ thuật): xem thay đổi thật (\`git --git-dir=.aidt-git --work-tree=. log/diff\`, chỉ xem), Grep nơi dùng hàm/component/endpoint/cột DB đã sửa, đối chiếu api-contract.md và system-design.md. ` +
+              `Đánh giá cho từng bug: phạm vi "changed"/"affected"/"affectedFeatures" có đủ không (liệt kê chỗ dev bỏ sót), mức rủi ro có đúng không, scan ngang lỗi tương tự đã đủ chưa, có đổi contract mà không ghi không. ` +
+              `Viết ${dir}/${lr}: bảng bug → đánh giá của dev → nhận định của Leader → chỗ bỏ sót → test bổ sung cho Tester; cuối file đúng một dòng "Kết luận: ĐẠT" hoặc "Kết luận: CẦN SỬA". Thấy cách sửa sai hoặc sót gây lỗi thật thì ${BUG_HOW(dir, 'leader')} ${indep}`,
+              [lr], { verdict: [lr], fresh: [lr] })];
+            if (!isLite(st)) tasks.push(runStage(ctx, st, 'ba', 'coverage', `Review độc lập ảnh hưởng nghiệp vụ, phạm vi test (${ids})`,
+              src + `Với vai BA (nghiệp vụ): đối chiếu các tính năng bị ảnh hưởng với spec/AC (spec.md của tính năng này và của tính năng khác trong ${D}/features/ nếu bị ảnh hưởng, ${D}/overview/ nếu có) và ${dir}/testcases.md; tự tìm thêm tính năng/luồng nghiệp vụ dùng chung dữ liệu hoặc màn hình mà dev chưa nêu. ` +
+              `Viết ${dir}/${cov}: bảng tính năng/luồng nghiệp vụ bị ảnh hưởng → AC liên quan → test case phải chạy lại (TC-ID có sẵn) → kịch bản còn thiếu (NEW: ...), ưu tiên rủi ro nghiệp vụ cao trước; mục "Dev đánh giá còn sót" nếu có. ${indep}`,
+              [cov], { fresh: [cov] }));
+            await parallel(tasks);
+          }
           st.fixStep = 'retest';
           save(st);
         }
         if (st.fixStep === 'retest') {
-          const fixedBugs = parseBugs(st.slug).filter(b => b.status === 'fixed');
+          const fixedBugs = parseBugs(st.slug).filter(b => TO_RETEST.has(b.status));
           const fixed = fixedBugs.map(b => b.id);
           const impactFiles = partsOn().map(a => `impact-round-${st.round}-${a}.md`).filter(f => fs.existsSync(path.join(dirOf(st.slug), f)));
-          const plan = fixedBugs.map(b => `  - ${b.id} [rủi ro ${b.impact?.risk || '?'}${b.impact?.contractChanged ? ', ĐỔI CONTRACT' : ''}]: chạy lại ${(b.impact?.retestCases || []).join(', ') || '(dev chưa ghi, tự xác định)'}`).join('\n');
+          const plan = fixedBugs.map(b => `  - ${b.id} [rủi ro ${b.impact?.risk || '?'}${b.impact?.contractChanged ? ', ĐỔI CONTRACT' : ''}]: chạy lại ${(b.impact?.retestCases || []).join(', ') || '(dev chưa ghi, tự xác định)'}${(b.impact?.affectedFeatures || []).length ? `; tính năng ảnh hưởng: ${b.impact.affectedFeatures.join(', ')}` : ''}`).join('\n');
+          const reviews = [`impact-review-round-${st.round}.md`, `coverage-round-${st.round}.md`].filter(f => fs.existsSync(path.join(dirOf(st.slug), f)));
           await runStage(ctx, st, 'tester', 'retest', `Kiểm thử lại ${fixed.join(', ') || 'các bug đã sửa'} theo đánh giá ảnh hưởng`,
-            `Kiểm thử lại các bug "status": "fixed" trong ${dir}/bugs/: ${fixed.join(', ') || '(xem thư mục bugs/)'}.\n` +
+            `Kiểm thử lại các bug đã sửa ("status" fixed/retesting) trong ${dir}/bugs/: ${fixed.join(', ') || '(xem thư mục bugs/)'}.\n` +
+            `TRẠNG THÁI BUG (người dùng theo dõi trực tiếp): làm từng bug một; BẮT ĐẦU test bug nào thì đổi ngay "status": "retesting", có kết quả thì đổi "verified" hoặc "reopened". ${BUG_LOG('tester')}\n` +
             `Đánh giá ảnh hưởng của dev: ${impactFiles.map(f => `${dir}/${f}`).join(', ') || '(không có file)'}. Tóm tắt test cần chạy lại:\n${plan}\n` +
+            (reviews.length ? `Review độc lập của Leader (kỹ thuật) và BA (nghiệp vụ) về đánh giá ảnh hưởng: ${reviews.map(f => `${dir}/${f}`).join(', ')}: phải cover hết chỗ dev bỏ sót, test bổ sung và kịch bản NEW (thêm kịch bản NEW vào testcases.md).\n` : '') +
+            `Test cover TOÀN BỘ tính năng ảnh hưởng ở trên, không chỉ TC của bug.\n` +
             `Ưu tiên rủi ro high → medium → low; bug đổi contract thì test cả phía bên kia. Đạt → "verified", chưa đạt → "reopened" (kèm bằng chứng ở "retest"). Chạy thêm regression main case; lỗi mới thì ${BUG_HOW(dir, 'tester')} Cập nhật test-report.md (mục "Vòng ${st.round}", có bảng TC chạy lại theo đánh giá ảnh hưởng).`,
-            [], { fresh: ['test-report.md'] });
+            [], { fresh: ['test-report.md'], retestBugs: fixed });
           // Đếm số lần mỗi bug bị mở lại (để phát hiện vòng lặp không tiến triển)
           const after = parseBugs(st.slug);
           for (const id of fixed) if (after.find(b => b.id === id)?.status === 'reopened') st.reopens[id] = (st.reopens[id] || 0) + 1;
@@ -832,7 +1014,10 @@ module.exports = function createPipeline({
       st.awaitingReview = null;
       if (st.reviseNote) {
         st.reviewNote = { ...(st.reviewNote || {}), [s]: st.reviseNote };
-        for (const k of Object.keys(st.completed)) if (k.startsWith(`${s}:`)) delete st.completed[k];
+        // Làm lại từ bước được góp ý tới trước bước đang chờ (vd góp ý spec: BA sửa → Leader review lại)
+        const order = stagesOf(st), from = order.indexOf(s);
+        const redo = from < 0 ? [s] : order.slice(from, Math.max(from + 1, order.indexOf(st.stage))).flatMap(x => STAGE_KEYS[x] || [x]);
+        for (const k of Object.keys(st.completed)) if (redo.some(x => k.startsWith(`${x}:`))) delete st.completed[k];
         st.stage = s;
         ctx.send({ type: 'note', agent: s === 'ba' ? 'ba' : 'leader', text: `✏️ Làm lại bước ${s} theo góp ý của bạn.` });
       } else {
@@ -854,13 +1039,14 @@ module.exports = function createPipeline({
         st.resumed = false;
         const done = STAGES[i];
         const blocked = await handleInbox(ctx, st);
-        if (reviewGate.includes(done) && !st.approved?.[done] && i + 1 < STAGES.length) {
-          st.awaitingReview = done;
+        const gate = gateOf(st, done);
+        if (gate && !st.approved?.[gate] && i + 1 < STAGES.length) {
+          st.awaitingReview = gate;
           st.stage = STAGES[i + 1];
           st.status = 'review';
           save(st);
-          const files = (REVIEW_FILES[done] || []).filter(f => fs.existsSync(absOf(st.slug, f)));
-          ctx.send({ type: 'pipeline_end', status: 'review', slug: st.slug, dir: uiDir(st.slug), reviewStage: done, files });
+          const files = (REVIEW_FILES[gate] || []).filter(f => fs.existsSync(absOf(st.slug, f)));
+          ctx.send({ type: 'pipeline_end', status: 'review', slug: st.slug, dir: uiDir(st.slug), reviewStage: gate, files });
           return;
         }
         if (blocked && i + 1 < STAGES.length) {
@@ -922,3 +1108,6 @@ module.exports = function createPipeline({
 
   return { create, load, latest, list, execute, parseBugs, runDevops, STAGES, FLOWS, OVERVIEW_FILES, workspace, docsDir, inbox, inboxView, approvals };
 };
+// Cho test (test/pipeline.test.js)
+module.exports.verdictOf = verdictOf;
+module.exports.FLOWS = FLOWS;

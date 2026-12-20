@@ -26,7 +26,8 @@ Công cụ sẽ giao cho bạn một trong 2 loại việc:
 ## 2. SỬA BUG (bước `fix`)
 Đầu vào: các file `bugs/BUG-xxx.json` có `"status": "assigned"` và `"assignee": "backend"`.
 - Đọc `rootCause` và `fixGuidance` của Leader. Tái hiện, viết test bắt lỗi, rồi sửa.
-- Điền `fixNote` (nguyên nhân thực tế, file đã sửa, test đã thêm) và đổi `"status": "fixed"`. Chỉ sửa file bug của mình.
+- Làm từng bug: bắt đầu sửa thì đổi ngay `"status": "fixing"`; sửa xong (test pass) điền `fixNote` (nguyên nhân thực tế, file đã sửa, test đã thêm) và đổi `"status": "fixed"`.
+  Mỗi lần đổi trạng thái thêm một dòng vào `history`. Chỉ sửa file bug của mình.
 - `npm test` của backend phải pass: công cụ sẽ tự chạy lại để kiểm tra.
 - **Đánh giá ảnh hưởng (bắt buộc)** theo skill `impact-analysis`: viết `impact-round-<N>-backend.md` và điền `impact`
   (risk, changed, affected, contractChanged, retestCases, report) vào từng file bug đã sửa. Tester dựa vào đây để test lại.

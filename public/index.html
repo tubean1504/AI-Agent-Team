@@ -459,7 +459,7 @@ const EXAMPLES = [
   ['Form liên hệ', 'Làm form liên hệ gồm họ tên, email, nội dung; lưu vào database và hiển thị danh sách cho admin.'],
 ];
 const MODE_HINT = {
-  feature: 'Mỗi thành viên làm trong session riêng, bàn giao bằng tài liệu: BA → Leader thiết kế → Backend ‖ Frontend → Tester → vòng sửa lỗi (Leader tìm nguyên nhân, giao dev, Tester kiểm lại). Có thể mất vài chục phút. Báo lỗi / fix bug → đội chạy luồng sửa lỗi (Tester tái hiện → Leader → Dev → Tester kiểm lại).',
+  feature: 'Mỗi thành viên làm trong session riêng, bàn giao bằng tài liệu: BA → Leader review spec → Leader thiết kế → Backend ‖ Frontend → Tester viết test case → Leader review test case → Tester kiểm thử → vòng sửa lỗi (Leader tìm nguyên nhân, giao dev, Tester kiểm lại). Có thể mất vài chục phút. Báo lỗi / fix bug → đội chạy luồng sửa lỗi (Tester tái hiện → Leader → Dev → Tester kiểm lại). Tính năng nhỏ: gõ /gon ở đầu để chạy luồng gọn (một brief.md, Tester chỉ test main case).',
   chat: 'Hỏi hoặc nhờ sửa nhỏ với Trợ lý, không chạy cả quy trình. Báo lỗi / fix bug vẫn giao đội sửa lỗi để không lọt bug (gõ /nhanh ở đầu nếu chỉ muốn Trợ lý làm).',
 };
 
@@ -562,9 +562,7 @@ function renderPipeline() {
                : s === 'error'? '<span class="text-rose-600">!</span>'
                : '<span class="text-slate-300">○</span>';
     const txt = s === 'done' ? 'Xong' : s === 'run' ? 'Đang làm…' : s === 'error' ? 'Có lỗi' : 'Chờ';
-    const hist = HISTORY_AGENTS.includes(k);
-    return `<li class="flex items-start gap-3 p-2 rounded-lg ${s === 'run' ? 'bg-indigo-50' : hist ? 'hover:bg-slate-100' : ''} ${k === 'doctor' ? 'mt-3 border-t border-dashed border-slate-200 pt-3' : ''}"
-      ${hist ? `data-history="${k}" role="link" tabindex="0" style="cursor:pointer" title="Bấm để mở lịch sử làm việc của ${a.label} ở tab mới"` : ''}>
+    return `<li class="flex items-start gap-3 p-2 rounded-lg ${s === 'run' ? 'bg-indigo-50' : ''} ${k === 'doctor' ? 'mt-3 border-t border-dashed border-slate-200 pt-3' : ''}">
       <div class="w-5 text-center pt-0.5">${icon}</div>
       <div class="flex-1 min-w-0">
         <div class="flex items-center gap-2"><span class="text-xs font-semibold px-2 py-0.5 rounded ${BADGE[a.color]}">${a.label}</span>
@@ -575,17 +573,7 @@ function renderPipeline() {
       </div></li>`;
   }).join('');
 }
-// Bấm vào một agent → mở tab mới xem lịch sử làm việc (spec, thiết kế, code, test case và các lần thay đổi)
-const HISTORY_AGENTS = ['ba', 'leader', 'backend', 'frontend', 'tester'];
-function openAgentHistory(k) {
-  const slug = st.lastSlug ? `&slug=${encodeURIComponent(st.lastSlug)}` : '';
-  window.open(`/agent?a=${encodeURIComponent(k)}${slug}`, '_blank');
-}
-document.addEventListener('click', e => { const li = e.target.closest('#pipeline [data-history]'); if (li) openAgentHistory(li.dataset.history); });
-document.addEventListener('keydown', e => {
-  const li = e.target.closest && e.target.closest('#pipeline [data-history]');
-  if (li && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openAgentHistory(li.dataset.history); }
-});
+// Lịch sử làm việc của từng agent xem ở Trung tâm điều hành (/control#agent/<tên>)
 function setStep(k, s) { if (!AGENTS[k]) return; st.steps[k] = s; renderPipeline(); }
 
 // ---------- messages ----------
@@ -669,7 +657,7 @@ function resumeBtn(slug) {
   return slug ? `<button class="btn-resume mt-2 px-3 py-1.5 rounded-lg bg-indigo-600 text-white hover:bg-indigo-700" data-slug="${esc(slug)}">▶ Tiếp tục quy trình</button>` : '';
 }
 // Điểm dừng duyệt (REVIEW_GATE): xem tài liệu → Duyệt & chạy tiếp, hoặc góp ý để agent làm lại bước đó
-const REVIEW_NAME = { ba: 'spec của BA', design: 'thiết kế của Leader' };
+const REVIEW_NAME = { ba: 'spec của BA (đã qua Leader review)', design: 'thiết kế của Leader', brief: 'brief gọn của Leader' };
 function reviewBox(slug, stage, dir, files) {
   const links = (files || []).map(f => f.startsWith('@/') ? `<button class="file underline font-medium mr-2" data-p="${esc(f.slice(2))}">${esc(f.slice(2))}</button>`
     : `<button class="file underline font-medium mr-2" data-p="${esc(dir)}/${esc(f)}">${esc(f)}</button>`).join('');
@@ -758,7 +746,7 @@ document.addEventListener('click', async e => {
   }
 });
 
-const STAGE_NAME = { scan: 'Leader đọc cấu trúc code', overview: 'BA viết spec tổng quan', report: 'Tester tái hiện lỗi', ba: 'BA phân tích', design: 'Leader thiết kế', build: 'Backend & Frontend xây dựng', integrate: 'Ghép UI + API', test: 'Tester kiểm thử', fixloop: 'Vòng sửa lỗi', deploy: 'DevOps đóng gói Docker', summary: 'Tổng kết' };
+const STAGE_NAME = { scan: 'Leader đọc cấu trúc code', overview: 'BA viết spec tổng quan', report: 'Tester tái hiện lỗi', ba: 'BA phân tích', specreview: 'Leader review spec', brief: 'Leader viết brief gọn', testplan: 'Tester viết test case', tcreview: 'Leader review test case', design: 'Leader thiết kế', build: 'Backend & Frontend xây dựng', integrate: 'Ghép UI + API', test: 'Tester kiểm thử', fixloop: 'Vòng sửa lỗi', deploy: 'DevOps đóng gói Docker', summary: 'Tổng kết' };
 
 function handle(ev) {
   // Nối lại vào job (tải lại trang / tab khác): dòng đầu cho biết job nào và phát lại từ dòng thứ mấy
@@ -774,6 +762,8 @@ function handle(ev) {
       renderPipeline();
       addNotice(ev.flow === 'onboard'
         ? `${ev.resumed ? '▶ Tiếp tục' : '🔍 Bắt đầu'} <b>phân tích dự án có sẵn</b>: Leader đọc cấu trúc code → BA đọc tài liệu + code và viết spec tổng quan. Không sửa code. Tài liệu ở <code>@docs/overview/</code> (ngoài dự án)`
+        : ev.flow === 'lite'
+        ? `${ev.resumed ? '▶ Tiếp tục' : '⚡ Bắt đầu'} <b>luồng gọn</b>: Leader viết brief.md (spec + thiết kế gọn) → Backend ‖ Frontend → Tester test main case → vòng sửa lỗi → tổng kết (không Docker). Tài liệu ở <code>${esc(ev.dir)}/</code>`
         : ev.flow === 'bugfix'
         ? `${ev.resumed ? '▶ Tiếp tục' : '🐞 Bắt đầu'} <b>luồng sửa lỗi</b>: Tester tái hiện lỗi → Leader tìm nguyên nhân, giao việc → Backend/Frontend sửa + đánh giá ảnh hưởng → Tester kiểm lại (lặp đến khi hết bug) → Leader tổng kết. Tài liệu ở <code>${esc(ev.dir)}/</code>`
         : `${ev.resumed ? '▶ Tiếp tục' : '🚀 Bắt đầu'} quy trình. Mỗi thành viên làm trong <b>session riêng</b> và bàn giao bằng tài liệu ở <code>${esc(ev.dir)}/</code>`, 'ok');
@@ -1634,6 +1624,18 @@ $('viewerClose').onclick = () => $('viewer').classList.add('hidden');
 $('viewer').onclick = e => { if (e.target.id === 'viewer') $('viewer').classList.add('hidden'); };
 $('btnMenu').onclick = () => { $('sidebar').classList.toggle('hidden'); $('sidebar').classList.toggle('flex'); };
 
+// Dự án được đổi ở nơi khác (Trung tâm điều hành, tab khác) mà trang này vẫn mở: quay lại trang thì chuyển theo
+// (tải lại: phần khởi động bên dưới tự mở cuộc trò chuyện của dự án mới, không lưu cuộc cũ vào dự án mới)
+async function followProject() {
+  if (!st.projectId || st.busy || document.hidden) return;
+  try {
+    const info = await (await fetch('/api/info', { cache: 'no-store' })).json();
+    if (info.project?.id && info.project.id !== st.projectId) { clearTimeout(chatTimer); chatTimer = null; location.reload(); }
+  } catch {}
+}
+document.addEventListener('visibilitychange', followProject);
+window.addEventListener('pageshow', e => { if (e.persisted) followProject(); });
+
 (async () => {
   if (!(await loadMe().catch(() => null))) return;
   setMode(st.mode);
@@ -1664,6 +1666,7 @@ $('btnMenu').onclick = () => { $('sidebar').classList.toggle('hidden'); $('sideb
     // mở cuộc gần nhất của dự án này (nếu có)
     const pid = info.project?.id || 'default', lastPid = localStorage.getItem('chatProject');
     localStorage.setItem('chatProject', pid);
+    st.projectId = pid;
     if (lastPid && lastPid !== pid) {
       applyChat(null);
       try {
@@ -1710,7 +1713,7 @@ $('btnMenu').onclick = () => { $('sidebar').classList.toggle('hidden'); $('sideb
       if (p.slug && p.status === 'review') {
         st.lastSlug = p.slug;
         hideEmpty();
-        const RF = { ba: ['spec.md', 'spec-diagram.md', 'review-ba.md', '@/.aidt/project.json'], design: ['system-design.md', 'db-design.md', 'db-diagram.md', 'api-contract.md', 'plan.md', 'review-design.md'] };
+        const RF = { ba: ['spec.md', 'spec-diagram.md', 'spec-review.md', 'review-ba.md', '@/.aidt/project.json'], brief: ['brief.md', '@/.aidt/project.json'], design: ['system-design.md', 'db-design.md', 'db-diagram.md', 'api-contract.md', 'plan.md', 'review-design.md'] };
         addNotice(`"<b>${esc(String(p.task || '').slice(0, 80))}</b>"<br>` + reviewBox(p.slug, p.reviewStage, p.dir, RF[p.reviewStage] || []));
       } else if (p.slug && ['running', 'error', 'stopped'].includes(p.status)) {
         st.lastSlug = p.slug;

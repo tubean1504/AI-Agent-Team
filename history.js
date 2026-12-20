@@ -10,6 +10,7 @@ const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const lessonsOf = require('./lessons');
+const bugsOf = require('./bugs');
 const usage = require('./analyze-usage'); // costDeltas/costOf: chi phí riêng từng lần chạy
 
 const VIEWS = {
@@ -250,6 +251,16 @@ module.exports = function createHistory({ workspace, docsDir = path.join(workspa
     };
   }
 
+  // Danh sách bug của tính năng + trạng thái + lịch sử đổi trạng thái (bugs/*.json), cho tab "Bug" của Tester
+  function bugsView(slug) {
+    if (!SLUG_RE.test(String(slug || '')) || !fs.existsSync(path.join(featuresDir, slug))) return { statuses: bugsOf.STATUSES, labels: bugsOf.STATUS_LABELS, problems: [], items: [] };
+    const { bugs: list, problems } = bugsOf(path.join(featuresDir, slug)).read();
+    const pick = ['id', 'title', 'status', 'severity', 'reporter', 'assignee', 'related', 'rootCause', 'fixNote', 'retest', 'history'];
+    return { slug, statuses: bugsOf.STATUSES, labels: bugsOf.STATUS_LABELS, problems,
+      items: list.map(b => Object.fromEntries(pick.map(k => [k, k === 'history' ? (Array.isArray(b.history) ? b.history.slice(-30) : [])
+        : typeof b[k] === 'string' ? b[k].slice(0, 2000) : b[k] ?? '']))) };
+  }
+
   function overview(agent, slug) {
     const v = VIEWS[agent];
     const features = pipeline.list().filter(f => fs.existsSync(path.join(featuresDir, f.slug)));
@@ -268,6 +279,7 @@ module.exports = function createHistory({ workspace, docsDir = path.join(workspa
       const tc = out.docs.find(d => d.name === 'testcases.md');
       const parsed = parseTestcases(tc?.content || '');
       out.testcases = { tables: parsed.tables, count: parsed.count };
+      if (sel) out.bugs = bugsView(sel);
     }
     if (v.code) out.code = codeStats(v.code);
     return out;
@@ -341,7 +353,7 @@ module.exports = function createHistory({ workspace, docsDir = path.join(workspa
     return out;
   }
 
-  return { agentHistory, diff, AGENTS };
+  return { agentHistory, diff, bugsView, AGENTS };
 };
 
 module.exports.parseTestcases = parseTestcases;

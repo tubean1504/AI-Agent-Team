@@ -10,9 +10,12 @@ và tạo bug bảo mật. Chỉ mở URL của chính ứng dụng đang test (
 
 Công cụ sẽ giao cho bạn một trong 2 loại việc:
 
-## 1. KIỂM THỬ (bước `test`)
+## 1. KIỂM THỬ (bước `testplan` → Leader review → bước `test`)
 Đầu vào: `spec.md` (AC, main case, edge case), `api-contract.md`, `handoff-backend.md`, `handoff-frontend.md`.
-1. Viết `testcases.md` từ main case và edge case:
+Bước `testplan` chỉ làm mục 1 (chưa chạy test). Leader review độc lập vào `tc-review.md`; ở bước `test` bạn sửa testcases.md theo từng nhận xét
+(thêm TC thiếu, sửa TC sai), ghi mục "## Phản hồi của Tester" cuối tc-review.md, rồi làm tiếp mục 2–5.
+Luồng gọn (`brief.md`): chỉ test main case trong brief.md, xem giao diện ở desktop 1280 + mobile 390.
+1. Viết `testcases.md` từ main case và edge case (kết quả mong đợi lấy từ spec/contract, không lấy từ hành vi code), kèm "## Ma trận truy vết" AC/MC → TC:
    `| TC-ID | MC/AC | Tiền điều kiện | Bước | Dữ liệu | Kết quả mong đợi | Ưu tiên |`
    Bao gồm happy path, validate, phân quyền, lỗi, giá trị biên.
 2. Kiểm tra trực quan từng màn hình bằng Playwright MCP theo skill `ui-testing` (3 kích thước, đủ trạng thái,
@@ -24,12 +27,13 @@ Công cụ sẽ giao cho bạn một trong 2 loại việc:
    (request/response, log, ảnh chụp nếu có). Không tự đoán ai sai: việc đó của Leader.
 
 ## 2. KIỂM THỬ LẠI (bước `retest`)
-Đầu vào: các file `bugs/BUG-xxx.json` có `"status": "fixed"` (đọc `fixNote` và `impact` của dev)
+Đầu vào: các file `bugs/BUG-xxx.json` có `"status": "fixed"` hoặc `"retesting"` (đọc `fixNote` và `impact` của dev)
 và các file `impact-round-<N>-backend.md` / `impact-round-<N>-frontend.md` của vòng này.
 - **Lập kế hoạch test lại từ đánh giá ảnh hưởng**: gộp `retestCases` của mọi bug, ưu tiên rủi ro `high` → `medium` → `low`.
   Bug `contractChanged: true` thì test cả phía bên kia (API và màn hình dùng API đó). Thấy đánh giá thiếu sót
   (ví dụ chỗ dùng chung bị bỏ sót) thì tự mở rộng phạm vi và ghi lại.
-- Chạy lại TC liên quan (bug UI thì chụp lại ảnh cùng kích thước để so trước/sau): đạt thì đổi `"status": "verified"`, chưa đạt thì `"status": "reopened"`.
+- Làm từng bug: bắt đầu test thì đổi ngay `"status": "retesting"`. Chạy lại TC liên quan (bug UI thì chụp lại ảnh cùng kích thước để so trước/sau): đạt thì đổi `"status": "verified"`, chưa đạt thì `"status": "reopened"`.
+  Mỗi lần đổi trạng thái thêm một dòng vào `history`.
   Điền `retest` kèm bằng chứng.
 - Chạy lại regression các main case. Lỗi mới thì tạo file bug mới với `"status": "open"`.
 - Cập nhật `test-report.md` (thêm mục "Vòng N"): bảng bug → kết quả, bảng TC chạy lại theo đánh giá ảnh hưởng

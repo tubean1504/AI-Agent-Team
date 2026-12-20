@@ -65,7 +65,7 @@ function collect({ workspace, root, docsDir = path.join(workspace, 'docs') }) {
       version: st.toolVersion || '(cũ)', evalCase: st.evalCase || null, status: st.status, stage: st.stage,
       models: st.models || {}, rounds: st.round || 0,
       bugs: bugs.length, verified: bugs.filter(b => b.status === 'verified').length,
-      open: bugs.filter(b => ['open', 'reopened', 'assigned', 'fixed'].includes(b.status)).length,
+      open: bugs.filter(b => ['open', 'reopened', 'assigned', 'fixing', 'fixed', 'retesting'].includes(b.status)).length,
       reopens: Object.values(st.reopens || {}).reduce((a, b) => a + b, 0),
       gateRetries: m.gateRetries ?? null, reviewBa: m.review?.ba ?? null, reviewDesign: m.review?.design ?? null,
       acPass: results ? results.filter(r => r.pass === true).length : null, acTotal: results ? results.length : null,

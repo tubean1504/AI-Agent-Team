@@ -8,19 +8,26 @@
 const fs = require('fs');
 const path = require('path');
 
-const STATUSES = ['open', 'assigned', 'fixed', 'verified', 'reopened', 'wontfix']; // wontfix: Leader chấp nhận không sửa
+// Vòng đời: open (mới báo) → assigned (Leader bàn giao dev) → fixing (dev đang sửa) → fixed (sửa xong, đợi test)
+// → retesting (Tester đang test lại) → verified (test đạt) | reopened (chưa đạt). wontfix: Leader chấp nhận không sửa
+const STATUSES = ['open', 'assigned', 'fixing', 'fixed', 'retesting', 'verified', 'reopened', 'wontfix'];
+// Nhãn tiếng Việt cho giao diện
+const STATUS_LABELS = { open: 'Mới báo', assigned: 'Đã bàn giao dev', fixing: 'Đang fix', fixed: 'Fix xong, đợi test',
+  retesting: 'Đang test lại', verified: 'Test đạt', reopened: 'Mở lại', wontfix: 'Không sửa' };
 const ASSIGNEES = ['backend', 'frontend'];
 const FIELDS = ['id', 'title', 'status', 'severity', 'reporter', 'related', 'steps', 'actual', 'expected',
-  'rootCause', 'assignee', 'fixGuidance', 'fixNote', 'impact', 'lessonCheck', 'retest'];
+  'rootCause', 'assignee', 'fixGuidance', 'fixNote', 'impact', 'lessonCheck', 'retest', 'history'];
 const GENERATED_MARK = '<!-- AUTO-GENERATED';
 
 // Chuẩn hoá trạng thái (chấp nhận cả tiếng Việt, hoa/thường, emoji thừa)
 const STATUS_ALIASES = [
   [/won'?t ?fix|wontfix|không sửa|khong sua|rejected|duplicate|by design/i, 'wontfix'],
   [/re-?open|mở lại|mo lai/i, 'reopened'],
+  [/re-?test|testing|đang test|dang test|đang kiểm thử|dang kiem thu/i, 'retesting'],
   [/verif|đã xác nhận|da xac nhan|\bđạt\b|closed|done/i, 'verified'],
+  [/fixing|đang sửa|dang sua|đang fix|dang fix|in.?progress/i, 'fixing'],
   [/fix|đã sửa|da sua|resolved/i, 'fixed'],
-  [/assign|đã giao|da giao|in.?progress/i, 'assigned'],
+  [/assign|đã giao|da giao|bàn giao|ban giao/i, 'assigned'],
   [/open|mở|\bmo\b|new|mới/i, 'open'],
 ];
 function normStatus(v) {
@@ -100,7 +107,8 @@ module.exports = function bugsOf(featureDir) {
       if (!STATUSES.includes(status)) problems.push(`${rel}: "status" phải là một trong ${STATUSES.join(', ')} (đang là "${raw.status ?? ''}")`);
       const assignee = String(raw.assignee || '').toLowerCase();
       if (assignee && !ASSIGNEES.includes(assignee)) problems.push(`${rel}: "assignee" phải là backend hoặc frontend`);
-      if (status === 'assigned' && !assignee) problems.push(`${rel}: status "assigned" nhưng chưa có "assignee"`);
+      if (['assigned', 'fixing'].includes(status) && !assignee) problems.push(`${rel}: status "${status}" nhưng chưa có "assignee"`);
+      if (raw.history !== undefined && !Array.isArray(raw.history)) problems.push(`${rel}: "history" phải là mảng [{ "at", "by", "status", "note" }]`);
       bugs.push({ ...raw, id, title: String(raw.title || '').trim(), status: STATUSES.includes(status) ? status : normStatus(raw.status), assignee: normAssignee(assignee) });
     }
     return { bugs, problems };
@@ -143,14 +151,42 @@ module.exports = function bugsOf(featureDir) {
           if (lc.sameIssueElsewhere) out.push(`  - Rà chỗ lỗi tương tự: ${String(lc.sameIssueElsewhere).replace(/\r?\n/g, ' ')}`);
         }
       }
+      if (Array.isArray(b.history) && b.history.length) {
+        out.push('- Lịch sử trạng thái:');
+        for (const h of b.history) out.push(`  - ${h?.at || ''} · ${h?.by || '?'} → ${h?.status || '?'}${h?.note ? `: ${String(h.note).replace(/\r?\n/g, ' ')}` : ''}`);
+      }
       for (const k of Object.keys(b)) if (!FIELDS.includes(k)) out.push(`- ${k}: ${typeof b[k] === 'object' ? JSON.stringify(b[k]) : b[k]}`);
       out.push('');
     }
     fs.writeFileSync(mdFile, out.join('\n'));
   }
 
-  return { dir, read, list, render, migrateLegacy };
+  // Ghi lịch sử trạng thái thay agent khi agent đổi "status" mà quên thêm dòng vào "history" (sau mỗi bước).
+  // only(bug) chọn bug được ghi (bước BE ‖ FE chạy song song: mỗi bước chỉ chạm bug của mình).
+  function track(by, only = () => true) {
+    if (!fs.existsSync(dir)) return [];
+    const changed = [];
+    for (const name of fs.readdirSync(dir).filter(n => /^BUG-\d{3,}\.json$/i.test(n))) {
+      const file = path.join(dir, name);
+      let raw;
+      try { raw = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')); } catch { continue; }
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+      if (raw.history !== undefined && !Array.isArray(raw.history)) continue;
+      const status = String(raw.status || '').toLowerCase();
+      if (!STATUSES.includes(status) || !only({ ...raw, status, assignee: normAssignee(raw.assignee) })) continue;
+      const hist = raw.history || [];
+      if (String(hist[hist.length - 1]?.status || '').toLowerCase() === status) continue;
+      raw.history = [...hist, { at: new Date().toISOString(), by, status, note: 'công cụ ghi (agent đổi trạng thái nhưng chưa ghi history)' }];
+      fs.writeFileSync(file, JSON.stringify(raw, null, 2) + '\n');
+      changed.push(raw.id || name);
+    }
+    return changed;
+  }
+
+  return { dir, read, list, render, migrateLegacy, track };
 };
 
 module.exports.parseLegacyMarkdown = parseLegacyMarkdown;
 module.exports.STATUSES = STATUSES;
+module.exports.STATUS_LABELS = STATUS_LABELS;
+module.exports.normStatus = normStatus;
