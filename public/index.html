@@ -977,8 +977,12 @@ async function runJob(kind, url, payload) {
   try {
     await stream(url, payload);
   } catch (e) {
+    // Rời trang (sang Trung tâm điều hành, tải lại...) thì trình duyệt tự cắt luồng: không phải mất kết nối,
+    // không ghi lỗi và không lưu lại trạng thái (quay lại trang sẽ tự nối lại job đang chạy)
+    if (st.leaving) return;
     if (!st.pendingRestart) addNotice('⚠️ Mất kết nối tới máy chủ: ' + esc(e.message), 'error');
   } finally {
+    if (st.leaving) return;
     for (const k in st.steps) if (st.steps[k] === 'run') st.steps[k] = 'wait';
     renderPipeline();
     setBusy(false); save(); loadTree();
@@ -1670,7 +1674,11 @@ async function followProject() {
   } catch {}
 }
 document.addEventListener('visibilitychange', followProject);
-window.addEventListener('pageshow', e => { if (e.persisted) followProject(); });
+addEventListener('beforeunload', () => { st.leaving = true; });
+addEventListener('pagehide', () => { st.leaving = true; });
+// Quay lại bằng nút Back (trang lấy từ bộ nhớ đệm): luồng cũ đã bị cắt → tải lại để nối lại job
+// (phần khởi động cũng tự theo dự án đang chọn)
+window.addEventListener('pageshow', e => { if (e.persisted) location.reload(); });
 
 (async () => {
   if (!(await loadMe().catch(() => null))) return;
