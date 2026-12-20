@@ -521,7 +521,7 @@ module.exports = function createPipeline({
     let prompt = buildPrompt(st, agent, key, body);
     markInboxDelivered(st, agent);
     for (let attempt = 0; ; attempt++) {
-      const r = await ctx.runAgent({ agent, sessionId: st.sessions[agent], prompt, extraArgs: ['--disallowedTools', 'Task'] });
+      const r = await ctx.runAgent({ agent, stage: key, sessionId: st.sessions[agent], prompt, extraArgs: ['--disallowedTools', 'Task'] });
       if (r.sessionId) st.sessions[agent] = r.sessionId;
       if (r.ctxTokens) st.ctx[agent] = r.ctxTokens;
       if (r.model) { st.models = st.models || {}; st.models[agent] = r.model; }
@@ -1098,7 +1098,7 @@ module.exports = function createPipeline({
       note ? `\nGhi chú của người dùng: ${note}` : '',
       '\nKết thúc bằng tóm tắt 3–6 dòng, ghi rõ URL mở app.',
     ].filter(Boolean).join('\n');
-    const r = await ctx.runAgent({ agent: 'devops', prompt, sessionId: ds.sessionId, extraArgs: ['--disallowedTools', 'Task'] });
+    const r = await ctx.runAgent({ agent: 'devops', stage: 'docker', prompt, sessionId: ds.sessionId, extraArgs: ['--disallowedTools', 'Task'] });
     if (r.sessionId) { ds.sessionId = r.sessionId; ds.updatedAt = new Date().toISOString(); fs.writeFileSync(stateFile, JSON.stringify(ds, null, 2)); }
     const ok = r.ok && fs.existsSync(path.join(workspace, 'docker-compose.yml'));
     ctx.send({ type: 'stage', key: 'docker', agent: 'devops', status: ok ? 'done' : 'error', title: 'Dựng/cập nhật Docker cho toàn dự án và chạy thử',

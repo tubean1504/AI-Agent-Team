@@ -61,7 +61,13 @@ const MODEL_PRESETS = {
 const MODEL_PRESET = MODEL_PRESETS[String(process.env.MODEL_PRESET || '').toLowerCase()] ? String(process.env.MODEL_PRESET).toLowerCase() : 'quality';
 // Reviewer chấm tài liệu chỉ đọc và trả JSON: mặc định dùng model nhanh, rẻ
 const MODEL_DEFAULTS = { reviewer: 'haiku' };
-const modelFor = agent => process.env[`MODEL_${String(agent).toUpperCase()}`] || MODEL_PRESETS[MODEL_PRESET][agent] || MODEL_DEFAULTS[agent] || '';
+const envModelFor = agent => process.env[`MODEL_${String(agent).toUpperCase()}`] || MODEL_PRESETS[MODEL_PRESET][agent] || MODEL_DEFAULTS[agent] || '';
+// Effort (--effort): EFFORT_<VAI> > EFFORT_DEFAULT; trống = mặc định của Claude Code
+const envEffortFor = agent => (v => (agentModels.EFFORTS.includes(v) ? v : ''))(String(process.env[`EFFORT_${String(agent).toUpperCase()}`] || process.env.EFFORT_DEFAULT || '').toLowerCase().trim());
+// Cài trong Trung tâm điều hành (/control#models, agent-models.js) được ưu tiên: công việc > agent > .env > preset
+const agentModels = require('./agent-models');
+const modelFor = (agent, stage) => agentModels.pick(agent, stage).model || envModelFor(agent);
+const effortFor = (agent, stage) => agentModels.pick(agent, stage).effort || envEffortFor(agent);
 const evaluation = require('./eval');
 const ROUTER = (process.env.REQUEST_ROUTER || 'on').toLowerCase() !== 'off';
 const GUARD = (process.env.AGENT_GUARD || 'on').toLowerCase() !== 'off';
@@ -448,11 +454,13 @@ function startJob(res, { kind, user, run, onFinish, afterEnd, overBudget = false
   send({ type: 'job', id: job.id, kind });
 
   // Chạy một lượt `claude -p` với một token cụ thể
-  const runOnce = ({ agent, prompt, sessionId, cwd, extraArgs }, tok) => new Promise(resolve => {
+  const runOnce = ({ agent, prompt, sessionId, cwd, extraArgs, stage }, tok) => new Promise(resolve => {
     const args = ['-p', '--output-format', 'stream-json', '--verbose', '--permission-mode', 'acceptEdits'];
     if (sessionId && /^[\w-]+$/.test(sessionId)) args.push('--resume', sessionId);
-    const model = modelFor(agent);
+    const model = modelFor(agent, stage);
     if (model && /^[\w.\-[\]]+$/.test(model)) args.push('--model', model);
+    const effort = effortFor(agent, stage);
+    if (effort) args.push('--effort', effort);
     args.push(...extraArgs);
     if (STEP_MAX_TURNS > 0 && cwd === WORKSPACE && !extraArgs.includes('--max-turns')) args.push('--max-turns', String(STEP_MAX_TURNS));
 
@@ -519,7 +527,7 @@ function startJob(res, { kind, user, run, onFinish, afterEnd, overBudget = false
   });
 
   // Chạy agent; nếu token hỏng thì đánh dấu, tự chuyển sang token kế tiếp và chạy lại (giữ nguyên session)
-  const runAgent = async ({ agent, prompt, sessionId, cwd = WORKSPACE, extraArgs = [] }) => {
+  const runAgent = async ({ agent, prompt, sessionId, cwd = WORKSPACE, extraArgs = [], stage = '' }) => {
     if (job.stopped) return { ok: false, stopped: true, sessionId };
     // Ngân sách trong ngày của dự án (DAILY_BUDGET_USD): hết thì không chạy tiếp, quy trình tạm dừng chờ bạn
     if (DAILY_BUDGET_USD > 0 && kind === 'run' && !job.overBudget) {
@@ -537,7 +545,7 @@ function startJob(res, { kind, user, run, onFinish, afterEnd, overBudget = false
         send({ type: 'token_exhausted', agent });
         return { ok: false, sessionId, noToken: true };
       }
-      const r = await runOnce({ agent, prompt, sessionId, cwd, extraArgs }, tok);
+      const r = await runOnce({ agent, prompt, sessionId, cwd, extraArgs, stage }, tok);
       if (r.ok) { tokens.markOk(tok.id); return r; }
       if (r.authReason && !r.stopped) {
         const next = tokens.markFailed(tok.id, r.authReason);
@@ -1073,6 +1081,19 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === 'GET' && url.pathname === '/api/capabilities') return json(res, 200, { ...(capabilities.get() || {}), warnings: capabilities.warnings() });
     if (req.method === 'POST' && url.pathname === '/api/capabilities/refresh') { await capabilities.detect(); return json(res, 200, { ...(capabilities.get() || {}), warnings: capabilities.warnings() }); }
+    // ----- Model + effort theo agent / công việc (Trung tâm điều hành #models). Xem: mọi user · sửa: Super Admin -----
+    if (url.pathname === '/api/agent-models') {
+      const view = () => ({ agents: agentModels.AGENTS, efforts: agentModels.EFFORTS, models: agentModels.MODELS, settings: agentModels.get(),
+        fallback: Object.fromEntries(Object.keys(agentModels.AGENTS).map(a => [a, { model: envModelFor(a), effort: envEffortFor(a) }])),
+        preset: MODEL_PRESET, canEdit: user.role === 'superadmin' });
+      if (req.method === 'GET') return json(res, 200, view());
+      if (req.method === 'POST') {
+        if (user.role !== 'superadmin') return json(res, 403, { error: 'Chỉ Super Admin mới đổi được model/effort.' });
+        const body = await readBody(req);
+        agentModels.save(body.settings || {});
+        return json(res, 200, { ok: true, ...view() });
+      }
+    }
     // ----- Claude token (chỉ Super Admin) -----
     if (url.pathname.startsWith('/api/tokens')) {
       if (user.role !== 'superadmin') return json(res, 403, { error: 'Chỉ Super Admin mới quản lý được Claude token.' });

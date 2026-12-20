@@ -25,6 +25,8 @@ code{font-size:12.5px;background:#f1f3f8;padding:1px 6px;border-radius:5px}
 .nav a:hover,.nav a.on{background:#223050;color:#fff}
 .nav .cnt{margin-left:auto;background:#f0a33a;color:#1d1405;border-radius:999px;font-size:11px;font-weight:700;padding:1px 8px}
 .nav hr{border:0;border-top:1px solid #26324b;margin:10px 0}
+.nav a[hidden]{display:none}
+.nav .nsec{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:#93a1bb;padding:0 12px 4px}
 .main{flex:999 1 560px;min-width:0;padding:24px 28px 40px;display:flex;flex-direction:column;gap:20px}
 .top{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-end;gap:12px}
 .crumb{font-size:13px;color:var(--muted)}
@@ -113,6 +115,13 @@ input[type=search]{border:1px solid #d5dbe5;border-radius:10px;padding:8px 12px;
       <a href="#inbox" data-v="inbox">Cần bạn xử lý <span class="cnt" id="navCnt" hidden>0</span></a>
       <a href="#agent/backend" data-v="agent">Hoạt động agent</a>
       <hr>
+      <div class="nsec">Công cụ</div>
+      <a href="#models" data-v="models">🧠 Model &amp; effort</a>
+      <a href="#tools/doctor" data-v="tools/doctor" title="Mô tả lỗi, Tool Doctor tự điều tra và sửa công cụ">🛠 Báo lỗi công cụ</a>
+      <a href="#tools/optimize" data-v="tools/optimize" title="Tool Doctor phân tích các lượt chạy gần đây và tối ưu token">📉 Tối ưu token</a>
+      <a href="#tools/users" data-v="tools/users" data-admin hidden>👥 Quản lý người dùng</a>
+      <a href="#tools/tokens" data-v="tools/tokens" data-admin hidden>🔑 Claude token</a>
+      <hr>
       <a href="/">Trò chuyện với đội</a>
     </nav>
   </aside>
@@ -147,6 +156,9 @@ async function post(u, body) { const r = await fetch(u, { method: 'POST', header
 { const q = new URLSearchParams(location.search).get('slug'); if (q) { localStorage.setItem('ctlSlug', q); history.replaceState(null, '', '/control' + location.hash); } }
 const S = { view: 'overview', agent: 'backend', atab: 'activity', slug: localStorage.getItem('ctlSlug') || '', sel: null, filter: 'all', tl: 'all', ov: null, ib: null, ag: null, lastHtml: '',
   projects: null, hist: null, histKey: '', docTab: null, tcFilter: '' };
+// Menu Công cụ: admin = chỉ Super Admin
+const TOOLS = { doctor: { title: 'Báo lỗi công cụ' }, optimize: { title: 'Tối ưu token' }, users: { title: 'Quản lý người dùng', admin: true }, tokens: { title: 'Claude token', admin: true } };
+S.dr = { html: '', running: false, kind: '' }; S.me = null; S.tool = 'doctor'; S.toolMsg = '';
 // Agent có trang lịch sử (tài liệu, lịch sử thay đổi từ checkpoint, các lần làm việc)
 const HIST = ['ba', 'leader', 'backend', 'frontend', 'tester'];
 const ATABS = ['activity', 'docs', 'bugs', 'history', 'work', 'lessons'];
@@ -156,11 +168,13 @@ const hasTab = (k, tab) => tab === 'activity' || (HIST.includes(k) && (!TAB_ONLY
 
 function route() {
   const h = location.hash.replace(/^#/, '').split('/');
-  S.view = ['inbox', 'agent'].includes(h[0]) ? h[0] : 'overview';
+  S.view = ['inbox', 'agent', 'models', 'tools'].includes(h[0]) ? h[0] : 'overview';
+  if (S.view === 'tools') { S.toolMsg = ''; S.tool = TOOLS[h[1]] ? h[1] : 'doctor'; if (TOOLS[S.tool].admin && S.me && S.me.role !== 'superadmin') { S.view = 'overview'; } }
   if (S.view === 'agent' && AG[h[1]] && h[1] !== 'user') S.agent = h[1];
   if (S.view === 'agent') S.atab = ATABS.includes(h[2]) && hasTab(S.agent, h[2]) ? h[2] : 'activity';
   if (S.view === 'inbox' && h[1]) S.sel = decodeURIComponent(h.slice(1).join('/'));
-  document.querySelectorAll('.nav a[data-v]').forEach(a => a.classList.toggle('on', a.dataset.v === S.view));
+  const curV = S.view === 'tools' ? 'tools/' + S.tool : S.view;
+  document.querySelectorAll('.nav a[data-v]').forEach(a => a.classList.toggle('on', a.dataset.v === curV));
   refresh(true);
 }
 
@@ -179,6 +193,20 @@ async function refresh(force) {
       S.bugs = await getJSON('/api/bugs?slug=' + encodeURIComponent(S.slug));
       return paint(force);
     }
+    // Công cụ (Tool Doctor, người dùng, token): tải khi mở màn; Tool Doctor đang chạy (từ trang khác) thì nối vào xem tiếp
+    if (S.view === 'tools') {
+      if (['doctor', 'optimize'].includes(S.tool) && S.ov.busy && S.ov.busyKind === 'doctor' && !S.dr.running) { drStream('/api/job/attach?id=&from=0'); return; }
+      if (!force) return;
+      S.tl2 = null;
+      if (S.tool === 'users') S.tl2 = await getJSON('/api/users');
+      if (S.tool === 'tokens') S.tl2 = await getJSON('/api/tokens');
+      return paint(true);
+    }
+    // Model & effort: chỉ tải khi mở màn (không vẽ lại 4 giây/lần để giữ phần đang chỉnh)
+    if (S.view === 'models') {
+      if (force || !S.md) { S.md = await getJSON('/api/agent-models'); S.mdDraft = JSON.parse(JSON.stringify(S.md.settings)); S.mdMsg = ''; return paint(true); }
+      return;
+    }
     const histTab = S.view === 'agent' && S.atab !== 'activity';
     // Tab lịch sử: chỉ tải lại khi đổi agent/tính năng hoặc bấm (không vẽ lại 4 giây/lần để giữ phần diff đang mở)
     if (histTab && !force && S.histKey === S.agent + '|' + S.slug) return;
@@ -193,7 +221,7 @@ async function refresh(force) {
   finally { busyLoad = false; }
 }
 function paint(force) {
-  const html = S.view === 'inbox' ? vInbox() : S.view === 'agent' ? vAgent() : vOverview();
+  const html = S.view === 'inbox' ? vInbox() : S.view === 'agent' ? vAgent() : S.view === 'models' ? vModels() : S.view === 'tools' ? vTools() : vOverview();
   if (force || html !== S.lastHtml) { $('#main').innerHTML = html; S.lastHtml = html; renderMermaid($('#main')); }
 }
 
@@ -357,6 +385,118 @@ function detail(x) {
 // ---------- Hoạt động agent ----------
 const TLF = [['all', 'Tất cả'], ['edit', 'Sửa file'], ['cmd', 'Chạy lệnh'], ['read', 'Đọc'], ['talk', 'Trao đổi, lỗi']];
 const DOCS_TAB = { ba: 'Spec', leader: 'Thiết kế', backend: 'Code', frontend: 'Code', tester: 'Test case' };
+// ---------- Công cụ: Tool Doctor (báo lỗi, tối ưu token), người dùng, Claude token ----------
+const ROLE = { superadmin: 'Super Admin', user: 'Người dùng' };
+const toolMsg = () => (S.toolMsg ? `<p class="${S.toolMsg.startsWith('✔') ? 'small' : 'err'}" style="margin:0">${esc(S.toolMsg)}</p>` : '');
+function genPw() {
+  const a = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz', arr = crypto.getRandomValues(new Uint32Array(10));
+  return Array.from(arr, n => a[n % a.length]).join('') + (10 + (arr[0] % 90));
+}
+function vTools() {
+  const t = S.tool;
+  return header('Công cụ', TOOLS[t].title) + (t === 'doctor' || t === 'optimize' ? vDoctor(t) : t === 'users' ? vUsers() : vTokens());
+}
+function vDoctor(t) {
+  const busy = S.dr.running || S.ov.busy;
+  const intro = t === 'doctor'
+    ? 'Công cụ chạy không đúng (lệnh bị chặn, giao diện lỗi, agent làm sai quy trình…)? Mô tả lỗi, Tool Doctor sẽ đọc log, tìm nguyên nhân và sửa công cụ. Có sao lưu trước khi sửa.'
+    : 'Tool Doctor phân tích ~15 lượt chạy gần nhất, tìm việc lặp và chỗ tốn token, rồi chỉ áp dụng tối ưu an toàn (không giảm chất lượng). Báo cáo ghi ở logs/optimize-report.md.';
+  const out = S.dr.html ? `<section class="card"><div class="hrow" style="margin-bottom:10px"><h2>Tool Doctor ${S.dr.running ? '· đang làm…' : ''}</h2><span class="grow"></span>${S.dr.running ? '' : '<button class="btn sm" id="drClear">Xoá kết quả</button>'}</div><div id="drOut" class="hstack">${S.dr.html}</div></section>` : '';
+  return `<section class="card hstack"><p class="muted" style="margin:0">${intro}</p>
+    <label class="small" for="drText">${t === 'doctor' ? 'Mô tả lỗi (bắt buộc)' : 'Ghi chú thêm (không bắt buộc), ví dụ: "backend tốn nhiều", "hay chạm giới hạn tuần"'}</label>
+    <textarea id="drText" rows="4" ${busy ? 'disabled' : ''}></textarea>
+    <div class="acts" style="align-items:center"><button class="btn p" id="drGo" data-kind="${t}" ${busy ? 'disabled' : ''}>${t === 'doctor' ? '🛠 Gửi cho Tool Doctor' : '📉 Bắt đầu tối ưu'}</button>
+      ${busy && !S.dr.running ? '<span class="small">Đang có việc chạy: đợi xong hoặc bấm Dừng.</span>' : ''}</div></section>${out}`;
+}
+function vUsers() {
+  const list = S.tl2?.users || [];
+  const rows = list.map(u => `<tr><td><b>${esc(u.username)}</b> ${u.id === S.me?.id ? '<span class="small">(bạn)</span>' : ''}${u.mustChangePassword ? '<div class="small" style="color:#8a5200">Chưa đổi mật khẩu lần đầu</div>' : ''}</td>
+    <td>${pill([ROLE[u.role] || u.role, u.role === 'superadmin' ? 'p-violet' : 'p-gray'])}</td><td>${(u.passkeys || []).length}</td><td class="small">${fmtDate(u.lastLoginAt)}</td>
+    <td style="text-align:right;white-space:nowrap"><button class="btn sm u-reset" data-id="${esc(u.id)}" data-name="${esc(u.username)}">Đặt lại mật khẩu</button>
+    ${u.id === S.me?.id ? '' : `<button class="btn sm u-del" data-id="${esc(u.id)}" data-name="${esc(u.username)}" style="color:#b4232f">Xoá</button>`}</td></tr>`).join('');
+  return `${toolMsg()}<section class="card"><h2 style="margin-bottom:10px">Danh sách</h2><div class="scroll"><table class="t"><thead><tr><th>Tên đăng nhập</th><th>Vai trò</th><th>Passkey</th><th>Đăng nhập gần nhất</th><th></th></tr></thead><tbody>${rows || '<tr><td colspan="5" class="empty">Chưa có người dùng.</td></tr>'}</tbody></table></div></section>
+    <section class="card hstack"><h2>Thêm người dùng</h2>
+      <div class="row" style="gap:12px"><div style="flex:1 1 180px"><label class="small" for="nuName">Tên đăng nhập</label><input type="text" id="nuName" autocomplete="off"></div>
+      <div style="flex:1 1 180px"><label class="small" for="nuPw">Mật khẩu ban đầu</label><div class="hrow"><input type="text" id="nuPw" autocomplete="off" style="flex:1"><button class="btn sm" id="nuGen">Tạo ngẫu nhiên</button></div></div>
+      <div style="flex:0 1 160px"><label class="small" for="nuRole">Vai trò</label><select id="nuRole" class="btn sm" style="width:100%"><option value="user">Người dùng</option><option value="superadmin">Super Admin</option></select></div></div>
+      <div><button class="btn p" id="nuAdd">+ Thêm người dùng</button></div>
+      <p class="small" style="margin:0">Người dùng phải đổi mật khẩu khi đăng nhập lần đầu.</p></section>`;
+}
+const TOK_ST = { ok: ['Hoạt động', 'p-green'], failed: ['Hỏng', 'p-red'], unknown: ['Chưa kiểm tra', 'p-gray'] };
+function vTokens() {
+  const list = S.tl2?.tokens || [];
+  const items = list.map(t => `<div class="item" style="${t.active ? 'border-color:#c9c6ff;background:#fafaff' : ''}"><div class="hrow"><b>${esc(t.label)}</b><code>${esc(t.masked)}</code>${pill(TOK_ST[t.status] || TOK_ST.unknown)}${t.active ? pill(['Đang dùng', 'p-violet']) : ''}${t.source === 'env' ? '<span class="small">(từ file .env)</span>' : ''}<span class="grow"></span>
+    <button class="btn sm tok-check" data-id="${esc(t.id)}">Kiểm tra</button>${t.active ? '' : `<button class="btn sm tok-use" data-id="${esc(t.id)}">Dùng token này</button>`}${t.source === 'env' ? '' : `<button class="btn sm tok-del" data-id="${esc(t.id)}" data-name="${esc(t.label)}" style="color:#b4232f">Xoá</button>`}</div>
+    ${t.lastError ? `<div class="err" style="overflow-wrap:anywhere">Lỗi: ${esc(t.lastError)}</div>` : ''}<div class="small">Kiểm tra: ${fmtDate(t.lastCheckedAt)} · Dùng gần nhất: ${fmtDate(t.lastUsedAt)}</div></div>`).join('');
+  return `<div class="note">Có thể thêm nhiều token (vd. của nhiều tài khoản Claude). Token đang dùng bị hỏng (hết hạn, bị thu hồi, hết hạn mức) thì công cụ <b>tự chuyển sang token kế tiếp</b> và chạy lại bước đang làm. Lấy token bằng lệnh <code>claude setup-token</code>. Token được mã hoá khi lưu và không bao giờ hiển thị đầy đủ.</div>
+    ${toolMsg()}<section class="card hstack"><h2>Danh sách</h2>${items || '<p class="empty">Chưa có token nào.</p>'}</section>
+    <section class="card hstack"><h2>Thêm token</h2>
+      <div class="row" style="gap:12px"><div style="flex:1 1 180px"><label class="small" for="tokLabel">Tên gợi nhớ</label><input type="text" id="tokLabel" placeholder="vd: Tài khoản Max 2"></div>
+      <div style="flex:2 1 280px"><label class="small" for="tokValue">Token</label><input type="password" id="tokValue" autocomplete="off" placeholder="sk-ant-oat01-..." style="width:100%;border:1px solid #d5dbe5;border-radius:10px;padding:10px 12px;font-family:ui-monospace,Consolas,monospace"></div></div>
+      <label class="small hrow"><input type="checkbox" id="tokActivate" checked> Dùng ngay token này nếu kiểm tra thành công</label>
+      <div><button class="btn p" id="tokAdd">+ Thêm &amp; kiểm tra</button></div></section>`;
+}
+// Luồng sự kiện NDJSON của Tool Doctor (chạy mới hoặc nối vào job đang chạy)
+function drAdd(html) { S.dr.html += html; const o = $('#drOut'); if (o) { o.insertAdjacentHTML('beforeend', html); S.lastHtml = ''; } }
+const brief = v => { try { const s = typeof v === 'string' ? v : v?.file_path || v?.command || v?.pattern || v?.path || JSON.stringify(v); return String(s).slice(0, 160); } catch { return ''; } };
+function drEvent(o) {
+  if (o.type === 'job' && o.kind && o.kind !== 'doctor') { drAdd('<p class="muted">Việc đang chạy không phải của Tool Doctor.</p>'); return; }
+  if (o.type === 'assistant' && Array.isArray(o.message?.content)) {
+    for (const c of o.message.content) {
+      if (c.type === 'text' && c.text?.trim()) drAdd(`<div class="md">${md(c.text)}</div>`);
+      if (c.type === 'tool_use') drAdd(`<div class="small">🔧 ${esc(c.name)} <code>${esc(brief(c.input))}</code></div>`);
+    }
+  } else if (o.type === 'result' && o.is_error) drAdd(`<div class="errbox">${esc(String(o.result || 'Tool Doctor dừng vì lỗi'))}</div>`);
+  else if (o.type === 'note' && o.text) drAdd(`<div class="${o.tone === 'error' ? 'errbox' : 'box'}">${esc(o.text)}</div>`);
+  else if (o.type === 'doctor_changes') drAdd(`<div class="note">Đã sửa ${o.files.length} file: ${o.files.map(f => `<code>${esc(f)}</code>`).join(' ')}<div class="small">Sao lưu: ${esc(o.backup || '')}</div></div>`);
+  else if (o.type === 'error' && (o.text || o.message)) drAdd(`<div class="errbox">${esc(o.text || o.message)}</div>`);
+  else if (o.type === 'done') drAdd(`<p class="muted">${o.none ? 'Không có việc nào đang chạy.' : o.stopped ? '⏹ Đã dừng.' : '✔ Tool Doctor đã xong. Server có thể tự khởi động lại nếu công cụ vừa được sửa.'}</p>`);
+}
+async function drStream(url, body) {
+  S.dr.running = true; S.dr.html = ''; paint(true);
+  try {
+    const r = await fetch(url, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : { cache: 'no-store' });
+    if (!r.ok) { const d = await r.json().catch(() => ({})); drAdd(`<div class="errbox">${esc(d.error || 'Có lỗi xảy ra')}</div>`); return; }
+    const rd = r.body.getReader(), dec = new TextDecoder();
+    let buf = '';
+    for (;;) {
+      const { done, value } = await rd.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let i;
+      while ((i = buf.indexOf('\n')) >= 0) { const line = buf.slice(0, i); buf = buf.slice(i + 1); if (line.trim()) { try { drEvent(JSON.parse(line)); } catch {} } }
+    }
+  } catch (e) { drAdd(`<div class="errbox">Mất kết nối: ${esc(e.message)}. Tải lại trang để xem tiếp.</div>`); }
+  finally { S.dr.running = false; if (S.view === 'tools') paint(true); }
+}
+
+// ---------- Model & effort cho từng agent / công việc ----------
+const EFFORT_LABEL = { low: 'low (nhanh, rẻ)', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'max (kỹ nhất, tốn nhất)' };
+function vModels() {
+  const d = S.md, dr = S.mdDraft, dis = d.canEdit ? '' : 'disabled';
+  const cell = (scope, key, field, ph) => {
+    const val = dr[scope]?.[key]?.[field] || '';
+    if (field === 'model') return `<input type="text" list="mdModels" data-md="${scope}|${key}|model" value="${esc(val)}" placeholder="${esc(ph)}" ${dis} style="min-width:150px">`;
+    return `<select class="btn sm" data-md="${scope}|${key}|effort" ${dis}><option value="">${esc(ph)}</option>${d.efforts.map(e => `<option value="${e}" ${e === val ? 'selected' : ''}>${esc(EFFORT_LABEL[e] || e)}</option>`).join('')}</select>`;
+  };
+  const cards = Object.entries(d.agents).map(([a, def]) => {
+    const fb = d.fallback[a] || {};
+    const rows = Object.entries(def.tasks).map(([t, label]) => `<tr><td style="padding-left:22px">${esc(label)} <span class="small"><code>${esc(t)}</code></span></td>
+      <td>${cell('tasks', `${t}:${a}`, 'model', 'theo agent')}</td><td>${cell('tasks', `${t}:${a}`, 'effort', 'theo agent')}</td></tr>`).join('');
+    return `<section class="card"><div class="hrow" style="margin-bottom:10px">${AG[a] ? av(a) : ''}<h2>${esc(def.label)}</h2></div>
+      <div class="scroll"><table class="t"><thead><tr><th>Công việc</th><th>Model</th><th>Effort</th></tr></thead><tbody>
+      <tr><td><b>Mọi công việc của ${esc(def.label)}</b></td><td>${cell('agents', a, 'model', fb.model ? `${fb.model} (từ .env/preset)` : 'mặc định Claude Code')}</td>
+        <td>${cell('agents', a, 'effort', fb.effort ? `${fb.effort} (từ .env)` : 'mặc định Claude Code')}</td></tr>${rows}</tbody></table></div></section>`;
+  }).join('');
+  return header('Model & effort', 'Model & effort cho từng agent') +
+    `<div class="note">Chọn model và mức effort cho cả agent, hoặc riêng từng công việc. Ô để trống thì dùng giá trị ở dòng trên (công việc → agent → .env <code>MODEL_&lt;VAI&gt;</code>/<code>EFFORT_&lt;VAI&gt;</code> → preset <code>${esc(d.preset)}</code> → mặc định Claude Code).
+      Áp dụng từ lượt chạy kế tiếp của agent, kể cả khi đội đang chạy. Effort cao làm kỹ hơn nhưng tốn token và chậm hơn. Đổi model xong nên chạy vài case trong <code>eval/cases</code> để chắc chất lượng không giảm.
+      ${d.canEdit ? '' : '<br><b>Chỉ Super Admin mới sửa được.</b>'}</div>
+    <datalist id="mdModels">${d.models.map(m => `<option value="${esc(m)}">`).join('')}</datalist>
+    ${d.canEdit ? `<div class="acts" style="align-items:center"><button class="btn p" id="mdSave">Lưu cài đặt</button><button class="btn" id="mdReset">Bỏ thay đổi</button><span id="mdMsg" class="small">${esc(S.mdMsg || '')}</span></div>` : ''}
+    ${cards}`;
+}
+
 function vAgent() {
   // đổi agent thì giữ tab đang xem nếu agent đó có
   const tabOf = k => (hasTab(k, S.atab) ? S.atab : HIST.includes(k) ? 'docs' : 'activity');
@@ -678,6 +818,16 @@ document.addEventListener('input', e => {
   const box = document.createElement('div'); box.innerHTML = hOverview(S.hist);
   const fresh = box.querySelector('#tcTables'); if (fresh && $('#tcTables')) $('#tcTables').replaceWith(fresh);
 });
+// Model & effort: ghi vào bản nháp, chỉ lưu khi bấm "Lưu cài đặt"
+const mdSet = el => {
+  const [scope, key, field] = el.dataset.md.split('|'), v = el.value.trim();
+  const box = (S.mdDraft[scope] = S.mdDraft[scope] || {}), cur = (box[key] = box[key] || {});
+  if (v) cur[field] = v; else delete cur[field];
+  if (!Object.keys(cur).length) delete box[key];
+  const m = $('#mdMsg'); if (m) m.textContent = 'Có thay đổi chưa lưu';
+};
+document.addEventListener('input', e => { if (e.target.dataset?.md) mdSet(e.target); });
+document.addEventListener('change', e => { if (e.target.dataset?.md) mdSet(e.target); });
 document.addEventListener('keydown', e => {
   const f = e.target.closest && e.target.closest('.file[data-commit]');
   if (f && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); toggleDiff(f); }
@@ -690,6 +840,55 @@ document.addEventListener('click', async e => {
   const diffEl = e.target.closest('[data-commit]'); if (diffEl) return toggleDiff(diffEl);
   const f = e.target.closest('[data-filter]'); if (f) { S.filter = f.dataset.filter; S.sel = null; return refresh(true); }
   const t = e.target.closest('[data-tl]'); if (t) { S.tl = t.dataset.tl; return refresh(true); }
+  // ----- Công cụ -----
+  const go = e.target.closest('#drGo');
+  if (go) {
+    const text = ($('#drText')?.value || '').trim();
+    if (go.dataset.kind === 'doctor' && !text) { $('#drText')?.focus(); return; }
+    return drStream('/api/doctor', go.dataset.kind === 'doctor' ? { errors: [text], manual: true } : { optimize: true, manual: true, note: text, last: 15, errors: [] });
+  }
+  if (e.target.closest('#drClear')) { S.dr.html = ''; return paint(true); }
+  const toolDo = async (fn, okMsg) => {
+    try { const r = await fn(); if (r?.users || r?.tokens) S.tl2 = r; S.toolMsg = typeof okMsg === 'function' ? okMsg(r) : okMsg; }
+    catch (err) { S.toolMsg = '⚠️ ' + err.message; }
+    if (S.tool === 'users' && !S.tl2?.users) S.tl2 = await getJSON('/api/users').catch(() => S.tl2);
+    paint(true);
+  };
+  if (e.target.closest('#nuGen')) { $('#nuPw').value = genPw(); return; }
+  if (e.target.closest('#nuAdd')) {
+    const username = $('#nuName').value.trim(), password = $('#nuPw').value, role = $('#nuRole').value;
+    if (!username || !password) { S.toolMsg = '⚠️ Hãy nhập tên đăng nhập và mật khẩu ban đầu.'; return paint(true); }
+    return toolDo(async () => { await post('/api/users', { username, password, role }); return getJSON('/api/users'); }, `✔ Đã tạo "${username}". Mật khẩu ban đầu: ${password}  (hãy gửi cho người dùng)`);
+  }
+  const ur = e.target.closest('.u-reset');
+  if (ur) {
+    const pw = genPw();
+    if (!confirm(`Đặt lại mật khẩu cho "${ur.dataset.name}"?\nMật khẩu mới sẽ là: ${pw}\nNgười dùng sẽ bị đăng xuất và phải đổi mật khẩu khi đăng nhập lại.`)) return;
+    return toolDo(async () => { await post('/api/users/reset', { id: ur.dataset.id, password: pw }); return getJSON('/api/users'); }, `✔ Mật khẩu mới của "${ur.dataset.name}": ${pw}`);
+  }
+  const ud = e.target.closest('.u-del');
+  if (ud) {
+    if (!confirm(`Xoá người dùng "${ud.dataset.name}"? Không thể hoàn tác.`)) return;
+    return toolDo(async () => { await post('/api/users/delete', { id: ud.dataset.id }); return getJSON('/api/users'); }, `✔ Đã xoá "${ud.dataset.name}".`);
+  }
+  if (e.target.closest('#tokAdd')) {
+    const token = $('#tokValue').value.trim();
+    if (!token) { S.toolMsg = '⚠️ Hãy dán token vào ô Token.'; return paint(true); }
+    e.target.disabled = true; e.target.textContent = 'Đang lưu và kiểm tra (tối đa ~1 phút)…';
+    return toolDo(() => post('/api/tokens', { label: $('#tokLabel').value.trim(), token, activate: $('#tokActivate').checked }),
+      r => (r.check.ok ? '✔ Đã thêm, token hoạt động tốt.' : `⚠️ Đã thêm nhưng kiểm tra thất bại: ${r.check.reason}`));
+  }
+  const tc = e.target.closest('.tok-check'), tu = e.target.closest('.tok-use'), td = e.target.closest('.tok-del');
+  if (tc) { tc.disabled = true; tc.textContent = 'Đang kiểm tra…'; return toolDo(() => post('/api/tokens/check', { id: tc.dataset.id }), r => (r.check.ok ? '✔ Token hoạt động tốt.' : `⚠️ Token lỗi: ${r.check.reason}`)); }
+  if (tu) return toolDo(() => post('/api/tokens/activate', { id: tu.dataset.id }), '✔ Đã chuyển sang token này.');
+  if (td) { if (!confirm(`Xoá token "${td.dataset.name}"?`)) return; return toolDo(() => post('/api/tokens/delete', { id: td.dataset.id }), '✔ Đã xoá.'); }
+  if (e.target.closest('#mdReset')) { S.mdDraft = JSON.parse(JSON.stringify(S.md.settings)); S.mdMsg = ''; return paint(true); }
+  if (e.target.closest('#mdSave')) {
+    e.target.disabled = true;
+    try { S.md = await post('/api/agent-models', { settings: S.mdDraft }); S.mdDraft = JSON.parse(JSON.stringify(S.md.settings)); S.mdMsg = '✔ Đã lưu. Áp dụng từ lượt chạy kế tiếp của agent.'; }
+    catch (err) { S.mdMsg = '⚠️ ' + err.message; }
+    return paint(true);
+  }
   if (e.target.closest('#btnStop')) { if (confirm('Dừng việc đội đang làm?')) { await post('/api/stop').catch(err => alert(err.message)); refresh(true); } return; }
   if (e.target.closest('#btnEnv')) { e.target.disabled = true; e.target.textContent = 'Đang kiểm tra…'; await post('/api/capabilities/refresh').catch(() => {}); return refresh(true); }
   const a = e.target.closest('.ib-ans');
@@ -712,6 +911,8 @@ document.addEventListener('click', async e => {
 window.addEventListener('hashchange', route);
 setInterval(() => { if (!document.hidden) refresh(false); }, 4000);
 loadProjects();
+// Quản lý người dùng, Claude token: chỉ Super Admin thấy
+getJSON('/api/me').then(me => { S.me = me; if (me.role === 'superadmin') document.querySelectorAll('.nav [data-admin]').forEach(a => { a.hidden = false; }); }).catch(() => {});
 route();
 </script>
 </body>

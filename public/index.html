@@ -1694,8 +1694,7 @@ window.addEventListener('pageshow', e => { if (e.persisted) followProject(); });
     if (resumeSlug) {
       history.replaceState(null, '', '/');
       if (!info.busy && /^[\w.-]+$/.test(resumeSlug)) { hideEmpty(); runJob('run', '/api/run', { mode: 'resume', slug: resumeSlug }); return; }
-    }
-    // Vừa thêm dự án có sẵn code (đã tích "phân tích") → tự chạy Leader + BA
+    }    // Vừa thêm dự án có sẵn code (đã tích "phân tích") → tự chạy Leader + BA
     if (sessionStorage.getItem('aidtOnboard')) {
       sessionStorage.removeItem('aidtOnboard');
       if (!info.busy && info.hasToken) { runOnboard(''); return; }
