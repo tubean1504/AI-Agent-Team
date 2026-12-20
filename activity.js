@@ -33,10 +33,13 @@ function describe(name, input = {}, root = '') {
 
 module.exports = function createActivity({ root = () => '' } = {}) {
   const scopes = new Map();   // slug (hoặc "chat") → { key, task, flow, status, agents: { <agent>: {...} } }
-  let currentKey = 'chat';
+  // Mỗi dự án có hoạt động riêng: khoá = "<mã dự án>|<slug>" (log cũ không ghi dự án = "default")
+  let currentKey = 'chat', currentProject = 'default';
+  const id = (project, key) => `${project || 'default'}|${key}`;
   const scope = key => {
-    if (!scopes.has(key)) scopes.set(key, { key, task: '', flow: '', status: '', agents: {}, updatedAt: 0 });
-    return scopes.get(key);
+    const k = id(currentProject, key);
+    if (!scopes.has(k)) scopes.set(k, { key, project: currentProject, task: '', flow: '', status: '', agents: {}, updatedAt: 0 });
+    return scopes.get(k);
   };
   const agentOf = (sc, name) => {
     if (!sc.agents[name]) sc.agents[name] = { agent: name, state: 'idle', title: '', lastText: '', lastAt: 0, ctx: 0, cost: 0, turns: 0, items: [], files: {}, todos: null, sessions: {} };
@@ -54,6 +57,7 @@ module.exports = function createActivity({ root = () => '' } = {}) {
     const now = at || Date.now();
     if (obj.type === 'pipeline') { currentKey = obj.slug; const sc = scope(obj.slug); Object.assign(sc, { task: obj.task || sc.task, flow: obj.flow || sc.flow, status: 'running', updatedAt: now }); return; }
     if (obj.type === 'pipeline_end') { const sc = scope(obj.slug || currentKey); sc.status = obj.status; sc.updatedAt = now; return; }
+    if (obj.type === 'meta') currentProject = obj.project || 'default';
     if (obj.type === 'meta' || obj.type === 'job') { if (obj.kind && obj.kind !== 'run') currentKey = obj.kind; else if (obj.type === 'meta') currentKey = 'chat'; return; }
     const name = obj.agent;
     if (!name) return;
@@ -113,17 +117,17 @@ module.exports = function createActivity({ root = () => '' } = {}) {
   function replay(file) {
     let at;
     try { at = fs.statSync(file).mtimeMs; } catch { return; }
-    const keep = currentKey;
+    const keep = currentKey, keepProject = currentProject;
     for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
       if (!line.trim()) continue;
       let o; try { o = JSON.parse(line); } catch { continue; }
       track(o, at);
     }
-    currentKey = keep;
+    currentKey = keep; currentProject = keepProject;
   }
 
-  function snapshot(key) {
-    const sc = scopes.get(key);
+  function snapshot(key, project) {
+    const sc = scopes.get(id(project, key));
     if (!sc) return null;
     const agents = {};
     for (const [k, a] of Object.entries(sc.agents)) {
@@ -133,6 +137,7 @@ module.exports = function createActivity({ root = () => '' } = {}) {
     return { key: sc.key, task: sc.task, flow: sc.flow, status: sc.status, updatedAt: sc.updatedAt, agents };
   }
 
-  return { track, replay, snapshot, current: () => currentKey, keys: () => [...scopes.keys()] };
+  // current(project): slug đang chạy nếu thuộc dự án đó, khác dự án thì null
+  return { track, replay, snapshot, current: project => (project === undefined || project === currentProject ? currentKey : null), keys: () => [...scopes.keys()] };
 };
 module.exports.describe = describe;

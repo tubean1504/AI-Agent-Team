@@ -94,7 +94,7 @@ function parseLabel(subject) {
 
 // Hai kho checkpoint: code ở <WORKSPACE>/.aidt-git; tài liệu của đội (ngoài dự án) ở <DOCS>/.aidt-git, đường dẫn trong kho
 // tài liệu tính từ <DOCS> (features/<slug>/spec.md). Backend/Frontend xem kho code; BA/Leader/Tester xem kho tài liệu.
-module.exports = function createHistory({ workspace, docsDir = path.join(workspace, 'docs'), logsDir, pipeline }) {
+module.exports = function createHistory({ workspace, docsDir = path.join(workspace, 'docs'), logsDir, pipeline, projectId = null }) {
   const REPOS = {
     code: { gitDir: path.join(workspace, '.aidt-git'), tree: workspace, feat: 'docs/features' },
     docs: { gitDir: path.join(docsDir, '.aidt-git'), tree: docsDir, feat: 'features' },
@@ -275,6 +275,17 @@ module.exports = function createHistory({ workspace, docsDir = path.join(workspa
     const sel = (SLUG_RE.test(String(slug || '')) && features.some(f => f.slug === slug)) ? slug : (versions[0]?.slug || features[0]?.slug || null);
     const out = { features, slug: sel, docs: [], versions };
     if (sel) out.docs = v.docs.map(n => readDoc(sel, n)).filter(Boolean);
+    // Tài liệu cả dự án (luồng "Phân tích dự án"), không thuộc tính năng nào: Leader = cấu trúc code, BA = spec tổng quan
+    const projDoc = { leader: 'code-structure.md', ba: 'spec-overview.md' }[agent];
+    if (projDoc) {
+      const p = path.join(docsDir, 'overview', projDoc);
+      if (fs.existsSync(p)) {
+        const stat = fs.statSync(p);
+        const raw = fs.readFileSync(p, 'utf8');
+        out.docs.push({ name: projDoc, path: `@docs/overview/${projDoc}`, mtime: stat.mtime.toISOString(), size: stat.size,
+          content: stat.size > MAX_DOC ? raw.slice(0, MAX_DOC) + '\n\n… (file quá dài, đã cắt bớt)' : raw });
+      }
+    }
     if (agent === 'tester') {
       const tc = out.docs.find(d => d.name === 'testcases.md');
       const parsed = parseTestcases(tc?.content || '');
@@ -293,7 +304,7 @@ module.exports = function createHistory({ workspace, docsDir = path.join(workspa
     const hit = logCache.get(file + '|' + agent);
     if (hit && hit.key === key) return hit.items;
     const items = [];
-    let at = null, slug = null, open = null, user = null;
+    let at = null, slug = null, open = null, user = null, project = 'default';
     const text = fs.readFileSync(file, 'utf8');
     const deltas = usage.costDeltas(logsDir); // total_cost_usd cộng dồn theo session
     const lines = text.split('\n');
@@ -303,12 +314,12 @@ module.exports = function createHistory({ workspace, docsDir = path.join(workspa
         && !line.includes('"type":"gate_retry"') && !(line.includes('"type":"result"') && line.includes(`"agent":"${agent}"`))) continue;
       let o;
       try { o = JSON.parse(line); } catch { continue; }
-      if (o.type === 'meta') { at = o.at; user = o.user || null; continue; }
+      if (o.type === 'meta') { at = o.at; user = o.user || null; project = o.project || 'default'; continue; }
       if (o.type === 'pipeline') { slug = o.slug; continue; }
       if (o.agent !== agent) continue;
       if (o.type === 'stage') {
         if (o.status === 'run') {
-          open = { at, slug, key: o.key, title: o.title, round: o.round || 0, status: 'run', durationMs: 0, cost: 0, turns: 0, retries: 0, user };
+          open = { at, slug, key: o.key, title: o.title, round: o.round || 0, status: 'run', durationMs: 0, cost: 0, turns: 0, retries: 0, user, project };
           items.push(open);
         } else if (o.status !== 'skip' && open && open.key === o.key) {
           open.status = o.status;
@@ -330,7 +341,8 @@ module.exports = function createHistory({ workspace, docsDir = path.join(workspa
     const files = fs.readdirSync(logsDir).filter(f => /^run-.*\.ndjson$/.test(f)).sort().reverse();
     const out = [];
     for (const f of files) {
-      try { out.push(...parseLog(path.join(logsDir, f), agent).slice().reverse()); } catch {}
+      // chỉ các lần làm việc của dự án đang chọn (log cũ không ghi dự án = dự án mặc định)
+      try { out.push(...parseLog(path.join(logsDir, f), agent).filter(x => !projectId || x.project === projectId).reverse()); } catch {}
     }
     return out;
   }

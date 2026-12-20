@@ -216,7 +216,7 @@ async function refresh(force) {
     if (S.view === 'agent' && !histTab) S.ag = await getJSON(`/api/control/agent?agent=${S.agent}` + (S.slug ? '&slug=' + encodeURIComponent(S.slug) : ''));
     if (histTab && (force || S.histKey !== S.agent + '|' + S.slug)) {
       S.hist = await getJSON(`/api/agent-history?agent=${S.agent}&slug=${encodeURIComponent(S.slug)}`);
-      S.histKey = S.agent + '|' + S.slug; S.docTab = null;
+      S.histKey = S.agent + '|' + S.slug; S.docTab = S.wantDoc || null; S.wantDoc = null;
     }
     paint(force);
   } catch (e) { if (e.message !== '401') $('#main').innerHTML = `<p class="err">Không tải được dữ liệu: ${esc(e.message)}</p>`; }
@@ -572,6 +572,11 @@ function vAgent() {
     ${tabs.length > 1 ? `<nav class="tabs" aria-label="Xem">${tabs.map(([k, l]) => `<a class="tab ${k === S.atab ? 'on' : ''}" href="#agent/${S.agent}/${k}" ${k === S.atab ? 'aria-current="page"' : ''}>${l}</a>`).join('')}</nav>` : ''}
     ${body}`;
 }
+// Tài liệu cả dự án (luồng "Phân tích dự án") hiện ở tab Hoạt động: [tiêu đề, mô tả, nút, file]
+const PROJ_DOC = {
+  leader: ['Cấu trúc code dự án', 'Sơ đồ kiến trúc, tầng code, công nghệ, cách chạy', '📐 Xem cấu trúc code', 'code-structure.md'],
+  ba: ['Spec tổng quan dự án', 'Chức năng, sơ đồ màn hình & luồng nghiệp vụ, vòng đời trạng thái', '📘 Xem spec tổng quan', 'spec-overview.md'],
+};
 function vActivity() {
   const g = S.ag || {};
   const items = (g.items || []).filter(i => S.tl === 'all' || (S.tl === 'talk' ? ['note', 'error', 'wait', 'stage'].includes(i.kind) : S.tl === 'read' ? ['read', 'web', 'browser'].includes(i.kind) : i.kind === S.tl));
@@ -590,6 +595,9 @@ function vActivity() {
       <div style="flex:2 1 320px;min-width:0;display:flex;flex-direction:column;gap:20px">
         ${todos ? `<section class="card" style="display:flex;flex-direction:column;gap:10px"><h2>Việc agent đang làm</h2>${todos}</section>` : ''}
         ${plan ? `<section class="card" style="display:flex;flex-direction:column;gap:10px"><div class="row" style="justify-content:space-between"><h2>Việc trong plan.md</h2><span class="muted">${g.plan.filter(t => t.done).length}/${g.plan.length}</span></div>${plan}</section>` : ''}
+        ${PROJ_DOC[S.agent] ? (([t, desc, btn, file]) => `<section class="card" style="display:flex;flex-direction:column;gap:8px"><h2>${t}</h2>${g.structure
+          ? `<div class="small">${desc} · cập nhật ${fmtDate(g.structure.mtime)}</div><div><a class="btn sm" href="#agent/${S.agent}/docs" data-opendoc="${file}">${btn}</a></div>`
+          : `<p class="empty">Chưa có. Mở trang Trò chuyện → hộp thoại Dự án → 🔍 Phân tích dự án để ${esc(agName(S.agent))} viết.</p>`}</section>`)(PROJ_DOC[S.agent]) : ''}
         <section class="card" style="display:flex;flex-direction:column;gap:10px"><h2>Câu hỏi, đề xuất lệch thiết kế</h2><div class="small" style="margin-top:-6px">${esc(agName(S.agent))} tự nêu trong hộp việc</div>${raised}</section>
         <section class="card"><h2 style="margin-bottom:8px">File đã sửa</h2>${files}</section></div></div>`;
 }
@@ -601,6 +609,8 @@ const HSTEP = {
   chat: 'Hỏi nhanh / sửa nhỏ', docker: 'Dựng Docker',
 };
 const DOC_TITLE = {
+  'code-structure.md': 'Cấu trúc code dự án',
+  'spec-overview.md': 'Spec tổng quan dự án',
   'spec.md': 'Spec', 'spec-diagram.md': 'Sơ đồ spec', 'system-design.md': 'Thiết kế hệ thống', 'db-design.md': 'Thiết kế database',
   'db-diagram.md': 'Sơ đồ database (ERD)', 'api-contract.md': 'API contract', 'plan.md': 'Kế hoạch chia việc',
   'handoff-backend.md': 'Bàn giao backend', 'handoff-frontend.md': 'Bàn giao frontend', 'testcases.md': 'Test case', 'test-report.md': 'Báo cáo test',
@@ -666,8 +676,13 @@ function hOverview(d) {
   const docOf = name => d.docs.find(x => x.name === name);
   const A = S.agent;
   if (A === 'ba') {
-    const spec = docOf('spec.md');
-    return (spec ? hDocCard(d, spec) : hEmpty(d, ['spec.md'])) + hDocCard(d, docOf('spec-diagram.md'), { collapsed: true }) + hVersions(d, 'Các bản spec theo tính năng');
+    const spec = docOf('spec.md'), proj = docOf('spec-overview.md');
+    // Chọn giữa spec của tính năng và spec tổng quan cả dự án (luồng "Phân tích dự án")
+    const showProj = proj && (S.docTab === 'spec-overview.md' || !spec);
+    const chips = proj ? `<div class="acts" style="margin-bottom:12px">${[['spec.md', 'Spec tính năng'], ['spec-overview.md', 'Spec tổng quan dự án']].map(([n, l]) =>
+      `<button class="chip ${(n === 'spec-overview.md') === Boolean(showProj) ? 'on' : ''}" data-doc="${n}">${l}</button>`).join('')}</div>` : '';
+    if (showProj) return chips + hDocCard(d, proj);
+    return chips + (spec ? hDocCard(d, spec) : hEmpty(d, ['spec.md'])) + hDocCard(d, docOf('spec-diagram.md'), { collapsed: true }) + hVersions(d, 'Các bản spec theo tính năng');
   }
   if (A === 'leader') {
     if (!d.docs.length) return hEmpty(d, ['system-design.md', 'db-design.md', 'api-contract.md']) + hVersions(d, 'Các bản thiết kế theo tính năng');
@@ -894,6 +909,8 @@ document.addEventListener('click', async e => {
   const hs = e.target.closest('[data-hslug]');
   if (hs) { e.preventDefault(); S.slug = hs.dataset.hslug; localStorage.setItem('ctlSlug', S.slug); const h = `#agent/${S.agent}/docs`; if (location.hash === h) return refresh(true); location.hash = h; return; }
   const doc = e.target.closest('[data-doc]'); if (doc) { S.docTab = doc.dataset.doc; return paint(true); }
+  // Tab Hoạt động → mở thẳng một tài liệu trong tab Tài liệu (vd cấu trúc code của Leader)
+  const od = e.target.closest('[data-opendoc]'); if (od) { S.docTab = S.wantDoc = od.dataset.opendoc; }
   const diffEl = e.target.closest('[data-commit]'); if (diffEl) return toggleDiff(diffEl);
   const f = e.target.closest('[data-filter]'); if (f) { S.filter = f.dataset.filter; S.sel = null; return refresh(true); }
   const t = e.target.closest('[data-tl]'); if (t) { S.tl = t.dataset.tl; return refresh(true); }

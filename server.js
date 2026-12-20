@@ -114,7 +114,7 @@ const SECRET_PATTERNS = [
 const redact = line => SECRET_PATTERNS.reduce((t, [re, to]) => t.replace(re, to), line);
 const BACKUPS = path.join(ROOT, 'backups');
 // Lịch sử làm việc của từng agent (trang /agent): tài liệu, lịch sử thay đổi từ checkpoint, các lần làm việc từ log
-const makeHistory = () => require('./history')({ workspace: WORKSPACE, docsDir: DOCS, logsDir: LOGS, pipeline });
+const makeHistory = () => require('./history')({ workspace: WORKSPACE, docsDir: DOCS, logsDir: LOGS, pipeline, projectId: projects.current().id });
 let agentHistory = makeHistory();
 
 // Chuyển sang dự án khác: mọi chỗ dùng WORKSPACE đọc giá trị mới; tạo lại bộ điều phối + lịch sử cho thư mục mới
@@ -445,7 +445,7 @@ function startJob(res, { kind, user, run, onFinish, afterEnd, overBudget = false
   // subs: các trang trình duyệt "nối lại" vào job (tải lại trang, mở tab khác) qua /api/job/attach
   const job = { id: `${stamp()}-${Math.random().toString(36).slice(2, 8)}`, kind, user: user?.username || null,
     startedAt: Date.now(), children: new Set(), stopped: false, ended: false, errors: [], lines: [], subs: new Set(), project, overBudget };
-  activity.track({ type: 'meta', kind });
+  activity.track({ type: 'meta', kind, project });
   current = job;
 
   res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no' });
@@ -838,8 +838,9 @@ function controlOverview(slugParam) {
   // slug của dự án khác (vừa đổi dự án) hoặc đã bị xoá → dùng tính năng mới nhất
   const slug = (slugParam && pipeline.load(slugParam) ? slugParam : null) || features[0]?.slug || null;
   const st = slug ? pipeline.load(slug) : null;
-  const live = current && current.kind === 'run' && activity.current() === slug;
-  const snap = slug ? activity.snapshot(slug) : null;
+  const pid = projects.current().id;
+  const live = current && current.kind === 'run' && activity.current(pid) === slug;
+  const snap = slug ? activity.snapshot(slug, pid) : null;
   const all = inboxAll();
   const agents = TEAM.map(k => {
     const a = snap?.agents?.[k] || {};
@@ -883,14 +884,18 @@ function controlAgent(agent, slugParam) {
   const slug = slugParam || pipeline.list().find(x => x.status !== 'legacy')?.slug || null;
   if (slug && !pipeline.load(slug)) throw new Error('Không tìm thấy tính năng');
   const st = slug ? pipeline.load(slug) : null;
-  const a = slug ? activity.snapshot(slug)?.agents?.[agent] : null;
-  const live = current && current.kind === 'run' && activity.current() === slug;
+  const pid = projects.current().id;
+  const a = slug ? activity.snapshot(slug, pid)?.agents?.[agent] : null;
+  const live = current && current.kind === 'run' && activity.current(pid) === slug;
   let state = a?.state || 'idle';
   if (state === 'run' && !live) state = st?.status === 'waiting' ? 'wait' : 'idle';
   const raised = slug ? (pipeline.inboxView(slug)?.items || []).filter(x => x.from === agent) : [];
+  let structure = null;
+  const projDoc = { leader: 'code-structure.md', ba: 'spec-overview.md' }[agent];
+  if (projDoc) { try { structure = { name: projDoc, mtime: fs.statSync(path.join(DOCS, 'overview', projDoc)).mtime.toISOString() }; } catch {} }
   return { agent, slug, feature: st ? { task: String(st.task || '').split('\n')[0].slice(0, 160), status: st.status, stage: st.stage } : null, live,
     state, title: a?.title || '', lastText: a?.lastText || '', lastAt: a?.lastAt || 0, ctx: a?.ctx || 0, cost: a?.cost || 0, turns: a?.turns || 0,
-    items: a?.items || [], files: a?.files || [], todos: a?.todos || null, plan: slug ? planTasks(slug, agent) : [], raised };
+    items: a?.items || [], files: a?.files || [], todos: a?.todos || null, plan: slug ? planTasks(slug, agent) : [], raised, structure };
 }
 
 // ---------- Tool Doctor ----------

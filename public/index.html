@@ -41,9 +41,9 @@
   <span id="status" class="text-sm px-3 py-1 rounded-full bg-slate-100 text-slate-600">…</span>
   <button id="btnDocker" class="text-sm px-3 py-2 rounded-lg border border-sky-300 text-sky-700 hover:bg-sky-50"
           title="Build và chạy dự án bằng Docker (MySQL + Backend + Frontend)">🐳 Docker</button>
-  <button id="btnDoctor" class="text-sm px-3 py-2 rounded-lg border border-violet-300 text-violet-700 hover:bg-violet-50"
+  <button id="btnDoctor" class="hidden text-sm px-3 py-2 rounded-lg border border-violet-300 text-violet-700 hover:bg-violet-50"
           title="Công cụ chạy không đúng? Mô tả lỗi để Tool Doctor tự điều tra và sửa">🛠 Báo lỗi công cụ</button>
-  <button id="btnOptimize" class="text-sm px-3 py-2 rounded-lg border border-violet-300 text-violet-700 hover:bg-violet-50"
+  <button id="btnOptimize" class="hidden text-sm px-3 py-2 rounded-lg border border-violet-300 text-violet-700 hover:bg-violet-50"
           title="Tool Doctor rà log các lượt chạy, tìm việc lặp / chỗ tốn token và tối ưu (không giảm chất lượng)">📉 Tối ưu token</button>
   <div class="relative">
     <button id="btnUserMenu" class="flex items-center gap-2 text-sm pl-2 pr-3 py-1.5 rounded-lg border border-slate-300 hover:bg-slate-100" aria-haspopup="true">
@@ -1365,10 +1365,15 @@ async function loadProjects() {
   loadProfile();
 }
 function openProjects() {
-  $('obState').textContent = st.overview?.length ? `Đã có: ${st.overview.join(', ')}. Bấm để cập nhật theo code hiện tại.` : 'Dự án này chưa được phân tích.';
+  // Tên file bấm được để mở xem (tài liệu nằm ngoài dự án nên không có trong cây thư mục bên trái)
+  $('obState').innerHTML = st.overview?.length
+    ? `Đã có (bấm để xem): ${st.overview.map(p => `<button class="file underline text-indigo-600" data-p="${esc(p)}">${esc(p.split('/').pop())}</button>`).join(', ')}. Bấm nút phân tích để cập nhật theo code hiện tại.`
+    : 'Dự án này chưa được phân tích.';
   $('prjMsg').textContent = ''; $('pfMsg').textContent = ''; $('projectsDlg').classList.remove('hidden'); loadProjects(); }
 $('wsPath').onclick = openProjects;
 $('projectsClose').onclick = () => $('projectsDlg').classList.add('hidden');
+// Khung xem file nằm dưới hộp thoại: đóng hộp thoại Dự án khi mở tài liệu tổng quan
+$('obState').addEventListener('click', e => { if (e.target.closest('.file')) $('projectsDlg').classList.add('hidden'); });
 $('pfType').onchange = () => { const t = PF?.types[$('pfType').value]; if (t) fillProfileFields({ type: $('pfType').value, ...t }); };
 $('pfForm').onsubmit = async e => {
   e.preventDefault();
