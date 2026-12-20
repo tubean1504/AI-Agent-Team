@@ -14,6 +14,7 @@ const ROOT = __dirname;
 loadEnv(path.join(ROOT, '.env'));
 const auth = require('./auth')({ dataDir: path.join(ROOT, 'data') });
 const tokens = require('./tokens')({ dataDir: path.join(ROOT, 'data') });
+const redmine = require('./redmine')({ dataDir: path.join(ROOT, 'data') }); // nhận yêu cầu từ Redmine (issue giao cho BA/Leader)
 const router = require('./router');
 const syncTemplate = require('./template-sync');
 
@@ -704,9 +705,10 @@ function runTeam(res, body, user) {
         ? pipeline.create(`Phân tích dự án có sẵn: đọc cấu trúc code và viết spec tổng quan (${pipeline.OVERVIEW_FILES.structure}, ${pipeline.OVERVIEW_FILES.spec})${message ? `\nGhi chú của người dùng: ${message}` : ''}`, user, 'onboard')
         : pipeline.create(message, user, mode === 'bugfix' ? 'bugfix' : lite ? 'lite' : 'feature');
     }
-    return startJob(res, { kind: 'run', user, overBudget, run: ctx => {
+    return startJob(res, { kind: 'run', user, overBudget, run: async ctx => {
       if (routed) ctx.send({ type: 'routed', kind: routed.kind, reason: routed.reason, message: routed.message });
-      return pipeline.execute(ctx, st);
+      await pipeline.execute(ctx, st);
+      await redmineReport(ctx, st.slug);
     } });
   }
 
@@ -726,6 +728,70 @@ function runTeam(res, body, user) {
       if (r.sessionId) ctx.send({ type: 'chat_session', sessionId: r.sessionId });
     },
   });
+}
+
+// ---------- Redmine: nhận issue giao cho BA (luồng đầy đủ) / Leader (luồng gọn); bug → luồng sửa lỗi ----------
+// "/redmine 123 124, #125 [ba|leader] [ghi chú]" trong ô chat = nhận các ticket đó thành một yêu cầu
+const REDMINE_CMD = /^\s*\/?redmine((?:[\s,;]+#?\d+)+)(?:\s+(ba|leader)\b)?\s*([\s\S]*)$/i;
+const MAX_TICKETS = 10;
+const isBugText = t => router.classify(t).kind === 'bug';
+async function runRedmine(res, body, user) {
+  if (current) return json(res, 409, { error: 'Đang có việc chạy. Hãy đợi xong hoặc bấm Dừng.' });
+  if (!tokens.hasAny()) return json(res, 400, { error: 'Không còn Claude token dùng được. Super Admin hãy vào menu 🔑 Claude token để thêm hoặc bật lại token.' });
+  const pid = projects.current().id;
+  const ids = redmine.parseIds(body.issues ?? body.issue);
+  if (!ids.length) return json(res, 400, { error: 'Chưa có số ticket Redmine (vd. 123).' });
+  if (ids.length > MAX_TICKETS) return json(res, 400, { error: `Tối đa ${MAX_TICKETS} ticket cho một lần nhận.` });
+  if (!redmine.configured(pid)) return json(res, 400, { error: 'Dự án này chưa cấu hình Redmine. Super Admin vào Trung tâm điều hành → 📋 Nhận việc từ Redmine để cấu hình.' });
+  const note = String(body.message || '').trim().slice(0, 4000);
+  let issues = [], files = [];
+  try {
+    ensureWorkspace();
+    for (const id of ids) {
+      try { issues.push(await redmine.getIssue(pid, id)); } catch (e) { throw new Error(`Ticket #${id}: ${e.message}`); }
+    }
+    for (const i of issues) files.push(...await redmine.fetchAttachments(pid, i, f => uploads.save(WORKSPACE, f), Math.max(0, 8 - files.length)));
+  } catch (e) { return json(res, 400, { error: e.message }); }
+  if (current) return json(res, 409, { error: 'Đang có việc chạy. Hãy đợi xong hoặc bấm Dừng.' });
+  // Vai: ghi rõ (nút / "/redmine 123 leader") > người được giao trên Redmine > BA
+  const role = ['ba', 'leader'].includes(body.role) ? body.role : issues.map(i => redmine.roleOf(pid, i)).find(Boolean) || 'ba';
+  // Ghi chú người dùng mô tả lỗi, hoặc mọi ticket là bug (tracker Bug hay tiêu đề báo lỗi) → luồng sửa lỗi
+  const flow = note && isBugText(note) ? 'bugfix' : redmine.flowOf(issues, role, isBugText);
+  writePermissions(WORKSPACE, { allowDirs: [DOCS], approvals: DOCS });
+  const userFiles = (Array.isArray(body.attachments) ? body.attachments : []).filter(f => uploads.resolve(WORKSPACE, f));
+  const st = pipeline.create(redmine.taskText(pid, issues, note) + uploads.promptBlock(WORKSPACE, [...userFiles, ...files]).text, user, flow);
+  st.redmine = { project: pid, issues: issues.map(i => i.id), url: redmine.issueUrl(pid, issues[0].id), role };
+  pipeline.save(st);
+  const tag = issues.map(i => '#' + i.id).join(', ');
+  return startJob(res, { kind: 'run', user, run: async ctx => {
+    ctx.send({ type: 'note', agent: role, text: `📋 Nhận ticket Redmine ${tag}: ${issues.map(i => `#${i.id} ${i.subject}${redmine.isBug(i, isBugText) ? ' (bug)' : ''}`).join(' · ')} → ${flow === 'bugfix' ? 'luồng sửa lỗi' : flow === 'lite' ? 'luồng gọn (Leader viết brief)' : 'luồng đầy đủ (BA viết spec)'}` });
+    for (const i of issues) {
+      try { await redmine.addNote(pid, i.id, `AI Dev Team (${role === 'leader' ? 'Leader' : 'BA'}) đã nhận yêu cầu${issues.length > 1 ? ` (cùng ${tag})` : ''}, đang xử lý. Mã quy trình: ${st.slug}`, redmine.statusOf(pid, 'progress')); }
+      catch (e) { ctx.send({ type: 'note', agent: role, tone: 'error', text: `Không ghi được ghi chú lên Redmine #${i.id}: ${e.message}` }); }
+    }
+    await pipeline.execute(ctx, st);
+    await redmineReport(ctx, st.slug);
+  } });
+}
+const redmineIds = r => (r ? [].concat(r.issues || r.issue || []) : []);
+// Quy trình nhận từ Redmine đã xong: gửi tóm tắt (summary.md) lên từng ticket, mỗi ticket một lần
+async function redmineReport(ctx, slug) {
+  const st = pipeline.load(slug);
+  if (!st?.redmine || st.status !== 'done') return;
+  const done = st.redmine.reported || {};
+  const todo = redmineIds(st.redmine).filter(id => !done[id]);
+  if (!todo.length) return;
+  let sum = '';
+  try { sum = fs.readFileSync(path.join(DOCS, 'features', slug, 'summary.md'), 'utf8'); } catch {}
+  for (const id of todo) {
+    try {
+      await redmine.addNote(st.redmine.project, id, `AI Dev Team đã hoàn thành yêu cầu (quy trình ${slug}).\n\n${redact(sum).slice(0, 20000) || '(không có summary.md)'}`, redmine.statusOf(st.redmine.project, 'done'));
+      done[id] = new Date().toISOString();
+      ctx.send({ type: 'note', agent: 'leader', text: `📋 Đã gửi kết quả lên Redmine #${id}` });
+    } catch (e) { ctx.send({ type: 'note', agent: 'leader', tone: 'error', text: `Không gửi được kết quả lên Redmine #${id}: ${e.message}` }); }
+  }
+  st.redmine.reported = done;
+  pipeline.save(st);
 }
 
 // ---------- Trung tâm điều hành (public/control.html) ----------
@@ -807,7 +873,7 @@ function controlAgent(agent, slugParam) {
 }
 
 // ---------- Tool Doctor ----------
-const TOOL_JS = ['server.js', 'launcher.js', 'auth.js', 'pipeline.js', 'tokens.js', 'bugs.js', 'guard.js', 'router.js', 'template-sync.js', 'analyze-usage.js', 'history.js', 'lessons.js', 'eval.js', 'projects.js', 'profile.js', 'chats.js', 'uploads.js', 'inbox.js', 'approvals.js', 'activity.js', 'capabilities.js', 'spend.js'];
+const TOOL_JS = ['server.js', 'launcher.js', 'auth.js', 'pipeline.js', 'tokens.js', 'bugs.js', 'guard.js', 'router.js', 'template-sync.js', 'analyze-usage.js', 'history.js', 'lessons.js', 'eval.js', 'projects.js', 'profile.js', 'chats.js', 'uploads.js', 'inbox.js', 'approvals.js', 'activity.js', 'capabilities.js', 'spend.js', 'redmine.js'];
 const usage = require('./analyze-usage');
 const BACKUP_ITEMS = [...TOOL_JS, 'lessons-guide.md', 'review-rubric.md', 'eval', 'projects.json', 'start.js', 'autostart.js', 'start.cmd', 'start.sh', 'CLAUDE.md', 'public', 'template', '.claude/agents', '.claude/skills'].filter((x, i, a) => a.indexOf(x) === i);
 const WATCH_SKIP = new Set(['node_modules', 'logs', 'backups', 'workspace', '.env', '.git', 'vendor', 'data']);
@@ -1115,6 +1181,28 @@ const server = http.createServer(async (req, res) => {
         return json(res, 404, { error: 'Not found' });
       } catch (e) { return json(res, 400, { error: e.message }); }
     }
+    // ----- Redmine: xem issue giao cho BA/Leader (mọi user); cấu hình (chỉ Super Admin) -----
+    if (url.pathname.startsWith('/api/redmine')) {
+      const pid = projects.current().id;
+      try {
+        if (req.method === 'GET' && url.pathname === '/api/redmine') {
+          const config = redmine.publicConfig(pid);
+          // Issue đã nhận (quy trình có st.redmine) để giao diện đánh dấu
+          const taken = {};
+          for (const f of pipeline.list().filter(x => x.status !== 'legacy').slice(0, 200)) {
+            const s = pipeline.load(f.slug);
+            if (s?.redmine && s.redmine.project === pid) for (const id of redmineIds(s.redmine)) taken[id] = taken[id] || { slug: s.slug, status: s.status };
+          }
+          return json(res, 200, { config, taken, roles: config.configured ? await redmine.listIssues(pid) : null });
+        }
+        if (user.role !== 'superadmin') return json(res, 403, { error: 'Chỉ Super Admin mới cấu hình được Redmine.' });
+        const body = req.method === 'POST' ? await readBody(req) : {};
+        if (req.method === 'POST' && url.pathname === '/api/redmine/config') return json(res, 200, { ok: true, config: redmine.setConfig(pid, body) });
+        if (req.method === 'POST' && url.pathname === '/api/redmine/test') return json(res, 200, { ok: true, ...(await redmine.test(pid)) });
+        if (req.method === 'POST' && url.pathname === '/api/redmine/delete') { redmine.removeConfig(pid); return json(res, 200, { ok: true }); }
+        return json(res, 404, { error: 'Not found' });
+      } catch (e) { return json(res, 400, { error: e.message }); }
+    }
     if (req.method === 'GET' && url.pathname === '/api/info') {
       return json(res, 200, {
         workspace: WORKSPACE, project: (({ id, name }) => ({ id, name }))(projects.current()), claudeBin: CLAUDE_BIN,
@@ -1127,7 +1215,14 @@ const server = http.createServer(async (req, res) => {
         docs: DOCS, gitWarnings,
       });
     }
-    if (req.method === 'POST' && url.pathname === '/api/run') return runTeam(res, await readBody(req), user);
+    if (req.method === 'POST' && url.pathname === '/api/run') {
+      const body = await readBody(req);
+      // "/redmine 123 124 [leader] [ghi chú]" trong ô chat = nhận các ticket Redmine đó (ô chat cũng gửi kèm body.redmine = danh sách số ticket)
+      const rm = ['chat', 'feature', undefined].includes(body.mode) && String(body.message || '').match(REDMINE_CMD);
+      if (rm) { body.mode = 'redmine'; body.issues = [...redmine.parseIds(body.redmine), ...redmine.parseIds(rm[1])]; body.role = rm[2] ? rm[2].toLowerCase() : body.role; body.message = rm[3]; }
+      else if (['chat', 'feature', undefined].includes(body.mode) && redmine.parseIds(body.redmine).length) { body.mode = 'redmine'; body.issues = body.redmine; }
+      return body.mode === 'redmine' ? runRedmine(res, body, user) : runTeam(res, body, user);
+    }
     if (req.method === 'POST' && url.pathname === '/api/doctor') return runDoctor(res, await readBody(req), user);
     // ----- Docker -----
     if (req.method === 'GET' && url.pathname === '/api/docker/status') return json(res, 200, await dockerStatus());

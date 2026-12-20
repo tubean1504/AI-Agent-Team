@@ -1106,7 +1106,7 @@ module.exports = function createPipeline({
     ctx.send({ type: 'docker_changed' });
   }
 
-  return { create, load, latest, list, execute, parseBugs, runDevops, STAGES, FLOWS, OVERVIEW_FILES, workspace, docsDir, inbox, inboxView, approvals };
+  return { create, load, save, latest, list, execute, parseBugs, runDevops, STAGES, FLOWS, OVERVIEW_FILES, workspace, docsDir, inbox, inboxView, approvals };
 };
 // Cho test (test/pipeline.test.js)
 module.exports.verdictOf = verdictOf;

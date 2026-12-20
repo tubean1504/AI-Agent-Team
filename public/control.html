@@ -65,7 +65,7 @@ h2{margin:0;font-size:17px}h3{margin:0;font-size:15px}
 .tl li:last-child{border-bottom:0}
 .tl .tm{width:44px;flex-shrink:0;color:var(--muted);font-size:13px}
 .tl .dot{margin-top:6px}
-textarea,input[type=text]{width:100%;border:1px solid #d5dbe5;border-radius:10px;padding:10px 12px;font-size:14px;background:#fff}
+textarea,input[type=text],input[type=password]{width:100%;border:1px solid #d5dbe5;border-radius:10px;padding:10px 12px;font-size:14px;background:#fff}
 .empty{color:var(--muted);font-size:13px;padding:8px 0}
 .meter{height:8px;border-radius:8px;background:var(--soft);overflow:hidden}.meter>div{height:8px;background:var(--pri)}
 .kv{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 16px;font-size:13px}.kv span:nth-child(even){text-align:right}
@@ -119,6 +119,7 @@ input[type=search]{border:1px solid #d5dbe5;border-radius:10px;padding:8px 12px;
       <a href="#models" data-v="models">🧠 Model &amp; effort</a>
       <a href="#tools/doctor" data-v="tools/doctor" title="Mô tả lỗi, Tool Doctor tự điều tra và sửa công cụ">🛠 Báo lỗi công cụ</a>
       <a href="#tools/optimize" data-v="tools/optimize" title="Tool Doctor phân tích các lượt chạy gần đây và tối ưu token">📉 Tối ưu token</a>
+      <a href="#tools/redmine" data-v="tools/redmine" title="Issue Redmine giao cho BA / Leader: bấm Nhận để đội bắt đầu làm">📋 Nhận việc từ Redmine</a>
       <a href="#tools/users" data-v="tools/users" data-admin hidden>👥 Quản lý người dùng</a>
       <a href="#tools/tokens" data-v="tools/tokens" data-admin hidden>🔑 Claude token</a>
       <hr>
@@ -157,7 +158,7 @@ async function post(u, body) { const r = await fetch(u, { method: 'POST', header
 const S = { view: 'overview', agent: 'backend', atab: 'activity', slug: localStorage.getItem('ctlSlug') || '', sel: null, filter: 'all', tl: 'all', ov: null, ib: null, ag: null, lastHtml: '',
   projects: null, hist: null, histKey: '', docTab: null, tcFilter: '' };
 // Menu Công cụ: admin = chỉ Super Admin
-const TOOLS = { doctor: { title: 'Báo lỗi công cụ' }, optimize: { title: 'Tối ưu token' }, users: { title: 'Quản lý người dùng', admin: true }, tokens: { title: 'Claude token', admin: true } };
+const TOOLS = { doctor: { title: 'Báo lỗi công cụ' }, optimize: { title: 'Tối ưu token' }, redmine: { title: 'Nhận việc từ Redmine' }, users: { title: 'Quản lý người dùng', admin: true }, tokens: { title: 'Claude token', admin: true } };
 S.dr = { html: '', running: false, kind: '' }; S.me = null; S.tool = 'doctor'; S.toolMsg = '';
 // Agent có trang lịch sử (tài liệu, lịch sử thay đổi từ checkpoint, các lần làm việc)
 const HIST = ['ba', 'leader', 'backend', 'frontend', 'tester'];
@@ -200,6 +201,7 @@ async function refresh(force) {
       S.tl2 = null;
       if (S.tool === 'users') S.tl2 = await getJSON('/api/users');
       if (S.tool === 'tokens') S.tl2 = await getJSON('/api/tokens');
+      if (S.tool === 'redmine') S.tl2 = await getJSON('/api/redmine').catch(err => ({ error: err.message }));
       return paint(true);
     }
     // Model & effort: chỉ tải khi mở màn (không vẽ lại 4 giây/lần để giữ phần đang chỉnh)
@@ -394,7 +396,7 @@ function genPw() {
 }
 function vTools() {
   const t = S.tool;
-  return header('Công cụ', TOOLS[t].title) + (t === 'doctor' || t === 'optimize' ? vDoctor(t) : t === 'users' ? vUsers() : vTokens());
+  return header('Công cụ', TOOLS[t].title) + (t === 'doctor' || t === 'optimize' ? vDoctor(t) : t === 'users' ? vUsers() : t === 'redmine' ? vRedmine() : vTokens());
 }
 function vDoctor(t) {
   const busy = S.dr.running || S.ov.busy;
@@ -432,9 +434,64 @@ function vTokens() {
     ${toolMsg()}<section class="card hstack"><h2>Danh sách</h2>${items || '<p class="empty">Chưa có token nào.</p>'}</section>
     <section class="card hstack"><h2>Thêm token</h2>
       <div class="row" style="gap:12px"><div style="flex:1 1 180px"><label class="small" for="tokLabel">Tên gợi nhớ</label><input type="text" id="tokLabel" placeholder="vd: Tài khoản Max 2"></div>
-      <div style="flex:2 1 280px"><label class="small" for="tokValue">Token</label><input type="password" id="tokValue" autocomplete="off" placeholder="sk-ant-oat01-..." style="width:100%;border:1px solid #d5dbe5;border-radius:10px;padding:10px 12px;font-family:ui-monospace,Consolas,monospace"></div></div>
+      <div style="flex:2 1 280px"><label class="small" for="tokValue">Token</label><input type="password" id="tokValue" autocomplete="new-password" placeholder="sk-ant-oat01-..." style="width:100%;border:1px solid #d5dbe5;border-radius:10px;padding:10px 12px;font-family:ui-monospace,Consolas,monospace"></div></div>
       <label class="small hrow"><input type="checkbox" id="tokActivate" checked> Dùng ngay token này nếu kiểm tra thành công</label>
       <div><button class="btn p" id="tokAdd">+ Thêm &amp; kiểm tra</button></div></section>`;
+}
+// Redmine: issue đang mở giao cho BA (luồng đầy đủ) / Leader (luồng gọn); tracker Bug → luồng sửa lỗi
+const RM_ROLE = { ba: ['BA', 'Luồng đầy đủ: BA viết spec → Leader thiết kế → code → test'], leader: ['Leader', 'Luồng gọn: Leader viết brief → code → test main case'] };
+// Hướng dẫn lấy địa chỉ, API key, mã dự án, user id trên Redmine (cho người mới tự cấu hình)
+const rmGuide = open => `<details class="item" ${open ? 'open' : ''}><summary><b>📖 Hướng dẫn cấu hình từng bước (người mới đọc trước)</b></summary>
+  <ol class="small" style="margin:8px 0 0;padding-left:20px;line-height:1.7">
+  <li><b>Bật REST API trên Redmine</b> (cần tài khoản quản trị Redmine, chỉ làm 1 lần): <i>Quản trị (Administration) → Cài đặt (Settings) → thẻ API</i> → tích <i>Bật dịch vụ web REST (Enable REST web service)</i> → <i>Lưu</i>. Không có quyền quản trị thì nhờ người quản trị Redmine bật giúp.</li>
+  <li><b>Địa chỉ Redmine</b>: mở Redmine trên trình duyệt, chép phần đầu địa chỉ, <u>trước</u> <code>/projects</code> hoặc <code>/issues</code>.
+    Ví dụ đang xem <code>https://redmine.congty.vn/projects/web-ban-hang/issues</code> → nhập <code>https://redmine.congty.vn</code>. Redmine đặt trong thư mục con thì giữ cả thư mục, vd. <code>https://congty.vn/redmine</code>.</li>
+  <li><b>API key</b>: đăng nhập Redmine bằng tài khoản công cụ sẽ dùng → góc phải trên bấm <i>Tài khoản của tôi (My account)</i> → khung bên phải <i>Khoá truy cập API (API access key)</i> → bấm <i>Hiện (Show)</i> → chép chuỗi khoảng 40 ký tự (vd. <code>3f9a…c21e</code>) dán vào ô API key.
+    Không thấy khung này: REST API chưa bật (bước 1). Chưa có key: bấm <i>Tạo lại (Reset)</i>.
+    <br>Lưu ý: công cụ có quyền như tài khoản này. Tài khoản cần được <b>xem issue, thêm ghi chú</b> (và <b>đổi trạng thái</b> nếu dùng mục trạng thái) trong dự án. Không chia sẻ API key cho người khác. Công cụ mã hoá key khi lưu.</li>
+  <li><b>Mã dự án (identifier)</b>: mở dự án trên Redmine, nhìn địa chỉ: phần ngay sau <code>/projects/</code> là mã dự án.
+    Ví dụ <code>https://redmine.congty.vn/projects/<b>web-ban-hang</b>/issues</code> → mã là <code>web-ban-hang</code>. Hoặc vào <i>Cấu hình (Settings)</i> của dự án → thẻ <i>Thông tin</i> → ô <i>Định danh (Identifier)</i>.
+    Để trống = lấy ticket ở mọi dự án mà tài khoản xem được.</li>
+  <li><b>Tài khoản BA / Leader trên Redmine</b>: nên tạo 2 tài khoản riêng (vd. "AI BA", "AI Leader") ở <i>Quản trị → Người dùng (Users) → Người dùng mới</i>, rồi thêm cả hai vào dự án ở <i>Cấu hình dự án → Thành viên (Members)</i> để giao ticket cho họ được.
+    Giao ticket cho "AI BA" thì BA nhận (luồng đầy đủ), cho "AI Leader" thì Leader nhận (luồng gọn).</li>
+  <li><b>Lưu → Kiểm tra kết nối</b>: nhập địa chỉ, mã dự án, API key → bấm <i>Lưu</i> → bấm <i>Kiểm tra kết nối</i>. Thành công thì ô "Redmine user của BA/Leader" và ô trạng thái thành danh sách để chọn → chọn rồi bấm <i>Lưu</i> lần nữa.
+    Muốn nhập tay user id: <i>Quản trị → Người dùng</i> → bấm tên người dùng → số cuối địa chỉ <code>/users/<b>12</b></code> là id.</li>
+  <li><b>Trạng thái (tuỳ chọn)</b>: chọn trạng thái công cụ tự đặt khi đội nhận ticket (vd. <i>In Progress</i>) và khi làm xong (vd. <i>Resolved</i>). Để trống thì chỉ ghi chú, không đổi trạng thái.</li>
+  </ol>
+  <p class="small" style="margin:8px 0 0"><b>Gặp lỗi khi kiểm tra?</b> 401: API key sai hoặc chưa bật REST API · 403: tài khoản không có quyền trong dự án · 404: sai địa chỉ Redmine hoặc mã dự án · "Không kết nối được": sai địa chỉ, Redmine chỉ mở trong mạng công ty/VPN, hoặc máy chạy công cụ không vào được Redmine.</p>
+  <p class="small" style="margin:4px 0 0">Xong cấu hình: giao ticket cho tài khoản BA/Leader trên Redmine, rồi bấm <i>Nhận việc</i> ở trang này, hoặc trong ô chat bấm 🎫 / gõ <code>/redmine 123</code>.</p></details>`;
+function vRedmine() {
+  const d = S.tl2 || {}, c = d.config || {}, admin = S.me?.role === 'superadmin', busy = S.ov?.busy;
+  const st = FEAT;
+  const role = r => { const g = d.roles?.[r] || {};
+    const rows = (g.issues || []).map(i => { const t = d.taken?.[i.id];
+      return `<div class="item"><div class="hrow"><b>#${i.id}</b><span>${esc(i.subject)}</span><span class="grow"></span>
+        ${pill([i.tracker, /bug|lỗi|loi|defect/i.test(i.tracker) ? 'p-red' : 'p-blue'])}${pill([i.status, 'p-gray'])}${i.priority ? `<span class="small">${esc(i.priority)}</span>` : ''}
+        ${t ? `${pill(st[t.status] || [t.status, 'p-gray'])}<a class="btn sm" href="/control?slug=${encodeURIComponent(t.slug)}#overview">Xem</a>` : ''}
+        <button class="btn sm ${t ? '' : 'p'} rm-take" data-id="${i.id}" data-role="${r}" ${busy ? 'disabled title="Đội đang làm việc khác"' : ''}>${t ? 'Nhận lại' : 'Nhận việc'}</button></div>
+        <div class="small">${esc(i.project)} · ${esc(i.author)} · cập nhật ${ago(i.updatedOn)}</div></div>`; }).join('');
+    return `<section class="card hstack"><h2>${av(r)} Giao cho ${RM_ROLE[r][0]}</h2><p class="small" style="margin:0">${RM_ROLE[r][1]}</p>
+      ${!g.configured ? '<p class="empty">Chưa chọn Redmine user cho vai này.</p>' : g.error ? `<div class="errbox">${esc(g.error)}</div>` : rows || '<p class="empty">Không có issue đang mở.</p>'}</section>`; };
+  const t = S.rmTest;
+  const opts = (list, v) => `<option value="">—</option>` + (list || []).map(x => `<option value="${x.id}" ${String(v) === String(x.id) ? 'selected' : ''}>${esc(x.name)} (#${x.id})</option>`).join('');
+  const idField = (id, label, v, list) => `<div style="flex:1 1 160px"><label class="small" for="${id}">${label}</label>${list?.length ? `<select id="${id}" class="btn sm" style="width:100%">${opts(list, v)}</select>` : `<input type="text" id="${id}" value="${esc(v ?? '')}" placeholder="số id">`}</div>`;
+  const cfg = admin ? `<section class="card hstack"><h2>Cấu hình Redmine cho dự án này</h2>
+      <div class="row" style="gap:12px"><div style="flex:2 1 260px"><label class="small" for="rmUrl">Địa chỉ Redmine <span class="muted">(bước 2)</span></label><input type="text" id="rmUrl" autocomplete="off" value="${esc(c.url || '')}" placeholder="https://redmine.congty.vn"></div>
+      <div style="flex:1 1 160px"><label class="small" for="rmProj">Mã dự án <span class="muted">(bước 4, để trống = mọi dự án)</span></label><input type="text" id="rmProj" autocomplete="off" value="${esc(c.project || '')}" placeholder="vd: web-ban-hang"></div>
+      <div style="flex:1 1 200px"><label class="small" for="rmKey">API key <span class="muted">(bước 3)</span> ${c.keyTail ? `(đang lưu ••••${esc(c.keyTail)})` : ''}</label><input type="password" id="rmKey" autocomplete="new-password" placeholder="${c.keyTail ? 'để trống = giữ key cũ' : 'dán API access key (~40 ký tự)'}"></div></div>
+      <div class="row" style="gap:12px">${idField('rmBa', 'Redmine user của BA', c.users?.ba, t?.members)}${idField('rmLeader', 'Redmine user của Leader', c.users?.leader, t?.members)}
+      ${idField('rmSProg', 'Trạng thái khi nhận (tuỳ chọn)', c.statusInProgress, t?.statuses)}${idField('rmSDone', 'Trạng thái khi xong (tuỳ chọn)', c.statusDone, t?.statuses)}</div>
+      ${t?.me ? `<p class="small" style="margin:0">✔ Kết nối được, API key của: <b>${esc(t.me.name)}</b> (#${t.me.id})${t.members?.length ? '' : ' · nhập mã dự án rồi Kiểm tra lại để chọn user từ danh sách thành viên'}</p>` : ''}
+      <div class="hrow"><button class="btn p" id="rmSave">Lưu</button><button class="btn" id="rmTest" ${c.configured ? '' : 'disabled'}>Kiểm tra kết nối</button>${c.configured ? '<button class="btn sm" id="rmDel" style="color:#b4232f">Xoá cấu hình</button>' : ''}</div>
+      ${rmGuide(!c.configured)}</section>` : '';
+  return `<div class="note">Issue Redmine đang mở giao cho <b>BA</b> hoặc <b>Leader</b> hiện ở đây. Bấm <b>Nhận việc</b>: đội đọc mô tả, trao đổi và ảnh/PDF đính kèm của issue rồi bắt đầu làm; công cụ ghi chú "đã nhận" lên issue và gửi tóm tắt kết quả khi xong. Issue có tracker <b>Bug</b> chạy luồng sửa lỗi.</div>
+    ${toolMsg()}${d.error ? `<div class="errbox">${esc(d.error)}</div>` : ''}
+    ${c.configured ? `<div class="hrow"><span class="small">Redmine: <code>${esc(c.url)}</code>${c.project ? ` · dự án <code>${esc(c.project)}</code>` : ''}</span><span class="grow"></span><button class="btn sm" id="rmReload">↻ Tải lại</button></div>
+      <section class="card hstack"><h2>Nhận theo số ticket</h2><div class="hrow"><label class="small" for="rmId">Ticket #</label><input type="text" id="rmId" placeholder="vd: 123 124 125" style="width:180px" autocomplete="off">
+        <select id="rmRole" class="btn sm"><option value="">Vai: theo người được giao (mặc định BA)</option><option value="ba">BA (luồng đầy đủ)</option><option value="leader">Leader (luồng gọn)</option></select>
+        <button class="btn p" id="rmGo" ${busy ? 'disabled title="Đội đang làm việc khác"' : ''}>Đọc &amp; nhận việc</button></div>
+        <p class="small" style="margin:0">Nhập được nhiều ticket (bug hoặc yêu cầu) để đội làm chung một lần; ticket nào cũng là bug thì chạy luồng sửa lỗi. Trong ô chat: nút 🎫 hoặc gõ <code>/redmine 123 124</code> (thêm <code>leader</code> để Leader nhận luồng gọn).</p></section>${role('ba')}${role('leader')}`
+      : `<p class="empty">${admin ? 'Chưa cấu hình Redmine cho dự án này. Làm theo hướng dẫn bên dưới.' : 'Chưa cấu hình Redmine cho dự án này. Nhờ Super Admin cấu hình (chuẩn bị sẵn API key và mã dự án theo hướng dẫn dưới đây).'}</p>`}${cfg || (c.configured ? '' : rmGuide(false))}`;
 }
 // Luồng sự kiện NDJSON của Tool Doctor (chạy mới hoặc nối vào job đang chạy)
 function drAdd(html) { S.dr.html += html; const o = $('#drOut'); if (o) { o.insertAdjacentHTML('beforeend', html); S.lastHtml = ''; } }
@@ -854,6 +911,20 @@ document.addEventListener('click', async e => {
     if (S.tool === 'users' && !S.tl2?.users) S.tl2 = await getJSON('/api/users').catch(() => S.tl2);
     paint(true);
   };
+  if (e.target.closest('#rmReload')) return refresh(true);
+  if (e.target.closest('#rmGo')) {
+    const ids = [...new Set(($('#rmId')?.value || '').split(/[\s,;]+/).map(x => x.replace(/^#/, '')).filter(x => /^\d{1,9}$/.test(x)))], r = $('#rmRole')?.value || '';
+    if (!ids.length) { $('#rmId')?.focus(); return; }
+    location.href = `/?redmine=${ids.join(',')}${r ? '&role=' + r : ''}`; return;
+  }
+  const rmt = e.target.closest('.rm-take');
+  if (rmt) { if (!confirm(`Đội agent nhận issue #${rmt.dataset.id} và bắt đầu làm?`)) return; location.href = `/?redmine=${rmt.dataset.id}&role=${rmt.dataset.role}`; return; }
+  if (e.target.closest('#rmSave')) {
+    const v = id => ($('#' + id)?.value || '').trim();
+    return toolDo(async () => { await post('/api/redmine/config', { url: v('rmUrl'), project: v('rmProj'), apiKey: v('rmKey'), users: { ba: v('rmBa'), leader: v('rmLeader') }, statusInProgress: v('rmSProg'), statusDone: v('rmSDone') }); return getJSON('/api/redmine').then(r => { S.tl2 = r; }); }, '✔ Đã lưu cấu hình Redmine.');
+  }
+  if (e.target.closest('#rmTest')) { e.target.disabled = true; e.target.textContent = 'Đang kiểm tra…'; return toolDo(async () => { S.rmTest = await post('/api/redmine/test'); }, '✔ Kết nối Redmine thành công.'); }
+  if (e.target.closest('#rmDel')) { if (!confirm('Xoá cấu hình Redmine của dự án này?')) return; return toolDo(async () => { await post('/api/redmine/delete'); S.rmTest = null; S.tl2 = await getJSON('/api/redmine'); }, '✔ Đã xoá cấu hình.'); }
   if (e.target.closest('#nuGen')) { $('#nuPw').value = genPw(); return; }
   if (e.target.closest('#nuAdd')) {
     const username = $('#nuName').value.trim(), password = $('#nuPw').value, role = $('#nuRole').value;

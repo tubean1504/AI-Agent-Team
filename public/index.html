@@ -111,10 +111,19 @@
         </div>
         <p id="modeHint" class="text-xs text-slate-500 mb-2"></p>
         <div id="attachList" class="hidden flex flex-wrap gap-3 mb-2 pt-2"></div>
+        <div id="rmRow" class="hidden flex flex-wrap items-center gap-2 mb-2 text-sm">
+          <span class="text-slate-600">🎫 Ticket Redmine:</span><span id="rmChips" class="flex flex-wrap gap-1"></span>
+          <label for="rmInput" class="sr-only">Số ticket Redmine</label>
+          <input id="rmInput" type="text" inputmode="numeric" autocomplete="off" placeholder="vd: 123 124" class="w-32 rounded-lg border border-slate-300 px-2 py-1">
+          <button id="rmAdd" type="button" class="px-3 py-1 rounded-lg border border-slate-300 hover:bg-slate-50">Thêm</button>
+          <span class="text-xs text-slate-500">Đội đọc mô tả, trao đổi, ảnh của các ticket (bug hoặc yêu cầu); ô chat bên dưới là ghi chú thêm (tuỳ chọn).</span>
+        </div>
         <div class="flex items-end gap-2">
           <input id="attachInput" type="file" accept="image/png,image/jpeg,image/gif,image/webp,application/pdf" multiple class="hidden">
           <button id="btnAttach" type="button" title="Đính kèm ảnh chụp màn hình hoặc PDF (cũng có thể dán Ctrl+V hoặc kéo thả vào đây)"
             aria-label="Đính kèm ảnh hoặc PDF" class="h-12 px-3 shrink-0 rounded-xl border border-slate-300 text-xl hover:bg-slate-50 disabled:opacity-50">📎</button>
+          <button id="btnRedmine" type="button" title="Thêm số ticket Redmine (bug hoặc yêu cầu đã log trên Redmine), thêm được nhiều ticket. Cũng có thể gõ: /redmine 123 124"
+            aria-label="Thêm ticket Redmine" class="h-12 px-3 shrink-0 rounded-xl border border-slate-300 text-xl hover:bg-slate-50 disabled:opacity-50">🎫</button>
           <label for="input" class="sr-only">Nhập yêu cầu</label>
           <textarea id="input" rows="2"
             class="flex-1 resize-none rounded-xl border border-slate-300 px-4 py-3 focus:outline-none focus:ring-2 focus:ring-indigo-500"
@@ -1028,6 +1037,22 @@ async function addFiles(list) {
   }
 }
 $('btnAttach').onclick = () => $('attachInput').click();
+// ---------- Ticket Redmine gửi kèm (nhiều số ticket; server đọc từ Redmine của dự án) ----------
+let rmTickets = [];
+const RM_MAX = 10;
+function renderTickets() {
+  $('rmChips').innerHTML = rmTickets.map((t, i) => `<span class="inline-flex items-center gap-1 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 px-2 py-0.5">#${t}<button type="button" class="rm-del" data-i="${i}" aria-label="Bỏ ticket ${t}">✕</button></span>`).join('');
+}
+function addTickets(v) {
+  const ids = String(v || '').split(/[\s,;]+/).map(x => x.replace(/^#/, '')).filter(x => /^\d{1,9}$/.test(x));
+  if (!ids.length && String(v || '').trim()) return alert('Số ticket chỉ gồm chữ số, vd: 123 124');
+  for (const id of ids) if (!rmTickets.includes(id)) { if (rmTickets.length >= RM_MAX) { alert(`Tối đa ${RM_MAX} ticket cho một lần.`); break; } rmTickets.push(id); }
+  renderTickets();
+}
+$('btnRedmine').onclick = () => { $('rmRow').classList.toggle('hidden'); if (!$('rmRow').classList.contains('hidden')) $('rmInput').focus(); };
+$('rmAdd').onclick = () => { addTickets($('rmInput').value); $('rmInput').value = ''; $('rmInput').focus(); };
+$('rmInput').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('rmAdd').click(); } });
+$('rmChips').onclick = e => { const b = e.target.closest('.rm-del'); if (b) { rmTickets.splice(Number(b.dataset.i), 1); renderTickets(); } };
 $('attachInput').onchange = e => { addFiles(e.target.files); e.target.value = ''; };
 $('attachList').onclick = e => { const b = e.target.closest('.att-del'); if (b) { attachments.splice(Number(b.dataset.i), 1); renderAttachments(); } };
 // Dán ảnh chụp màn hình (Win+Shift+S / PrtSc rồi Ctrl+V)
@@ -1047,7 +1072,18 @@ async function send(text) {
   if (st.busy) return;
   if (attachments.some(a => !a.file)) return alert('Tệp đang tải lên, đợi một chút rồi gửi.');
   const atts = attachments.slice(), files = atts.map(a => a.file);
-  if (!text && !files.length) return;
+  const tickets = rmTickets.slice();
+  if (!text && !files.length && !tickets.length) return;
+  if (tickets.length) {
+    // Có ticket Redmine: đội đọc ticket, chữ trong ô chat là ghi chú thêm
+    addUser(`🎫 Redmine ${tickets.map(t => '#' + t).join(', ')}${text ? '\n' + text : ''}`, atts);
+    save(true);
+    $('input').value = '';
+    attachments = []; renderAttachments(); rmTickets = []; renderTickets(); $('rmRow').classList.add('hidden');
+    st.lastAttachments = files;
+    st.steps = {}; st.stageTitle = {}; st.round = 0; renderPipeline();
+    return runJob('run', '/api/run', { mode: 'redmine', issues: tickets, message: text, attachments: files });
+  }
   if (!text) text = 'Xem ảnh/tệp đính kèm.';
   addUser(text, atts);
   save(true);
@@ -1078,7 +1114,7 @@ function setBusy(b) {
   if ($('btnOptimize')) $('btnOptimize').disabled = b;
   $('btnDocker').disabled = b;
   $('input').disabled = b;
-  $('btnAttach').disabled = b;
+  $('btnAttach').disabled = b; $('btnRedmine').disabled = b;
   const doc = st.runKind === 'doctor';
   $('status').textContent = b ? (doc ? '● Tool Doctor đang sửa lỗi…' : st.runKind === 'docker' ? '● Đang chạy Docker…' : '● Đội đang làm việc…') : '● Sẵn sàng';
   $('status').className = 'text-sm px-3 py-1 rounded-full ' +
@@ -1694,6 +1730,12 @@ window.addEventListener('pageshow', e => { if (e.persisted) followProject(); });
     if (resumeSlug) {
       history.replaceState(null, '', '/');
       if (!info.busy && /^[\w.-]+$/.test(resumeSlug)) { hideEmpty(); runJob('run', '/api/run', { mode: 'resume', slug: resumeSlug }); return; }
+    }
+    // Nhận việc từ Redmine (Trung tâm điều hành → 📋 Nhận việc từ Redmine): /?redmine=<số issue>&role=ba|leader
+    const rmQ = new URLSearchParams(location.search), rmIssue = rmQ.get('redmine');
+    if (rmIssue) {
+      history.replaceState(null, '', '/');
+      if (!info.busy && /^[\d,\s#]+$/.test(rmIssue)) { hideEmpty(); runJob('run', '/api/run', { mode: 'redmine', issues: rmIssue, role: ['ba', 'leader'].includes(rmQ.get('role')) ? rmQ.get('role') : '' }); return; }
     }    // Vừa thêm dự án có sẵn code (đã tích "phân tích") → tự chạy Leader + BA
     if (sessionStorage.getItem('aidtOnboard')) {
       sessionStorage.removeItem('aidtOnboard');
