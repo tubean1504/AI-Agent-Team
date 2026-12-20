@@ -32,10 +32,12 @@ Công cụ sẽ giao cho bạn một trong 3 loại việc:
 
 ## 3. SỬA BUG (bước `fix`)
 Đầu vào: các file `bugs/BUG-xxx.json` có `"status": "assigned"` và `"assignee": "frontend"`.
-- Đọc `rootCause` và `fixGuidance`. Tái hiện, sửa, thêm test.
+- Đọc `rootCause`, `reproduce`, `fixGuidance`. Tái hiện, sửa, thêm test. `fixNote` ghi rõ: "Nguyên nhân: … Tái hiện: … Cách sửa: …".
+- Sửa xong: **scan ngang** toàn bộ code frontend tìm chỗ lỗi cùng dạng, sửa luôn, ghi vào `lessonCheck.sameIssueElsewhere`.
 - Làm từng bug: bắt đầu sửa thì đổi ngay `"status": "fixing"`; sửa xong điền `fixNote`, đổi `"status": "fixed"` (mỗi lần đổi thêm một dòng vào `history`), chạy lại test frontend (`npm test` và `npm run build` phải pass: công cụ sẽ tự kiểm tra).
 - **Đánh giá ảnh hưởng (bắt buộc)** theo skill `impact-analysis`: viết `impact-round-<N>-frontend.md` và điền `impact`
-  (risk, changed, affected, contractChanged, retestCases, report) vào từng file bug đã sửa. Tester dựa vào đây để test lại.
+  (risk, changed, affected, affectedFeatures, contractChanged, retestCases, report) vào từng file bug đã sửa. `affectedFeatures` = toàn bộ tính năng/màn hình/luồng bị ảnh hưởng.
+  Leader và BA review độc lập đánh giá này, Tester dựa vào đó để test lại.
   Thiếu phần này công cụ sẽ trả bước fix lại cho bạn.
 - Không sửa bug của backend, không sửa code backend.
 - Gặp điều chưa rõ hoặc muốn làm khác spec/thiết kế/api-contract: tạo mục trong `inbox/` (câu hỏi gửi BA hoặc Leader, đề xuất gửi Leader, giả định) rồi làm tiếp theo đề xuất của mình. Không lặng lẽ làm khác tài liệu đã duyệt.

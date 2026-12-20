@@ -129,3 +129,60 @@ test('luồng gọn: brief → build → test → summary, prompt có ghi chú l
     assert.equal(t.p.load(st.slug).status, 'done');
   } finally { t.cleanup(); }
 });
+
+test('vòng sửa lỗi: triage → fix → Leader ‖ BA review ảnh hưởng độc lập → retest; lịch sử trạng thái bug', async () => {
+  const t = setup({ specVerdict: 'ĐẠT', tcVerdict: 'ĐẠT' });
+  const prompts = {};
+  const orig = t.ctx.runAgent;
+  let bugFile = null;
+  const bug = () => JSON.parse(fs.readFileSync(bugFile, 'utf8'));
+  const put = b => fs.writeFileSync(bugFile, JSON.stringify(b, null, 2));
+  t.ctx.runAgent = async a => {
+    const key = (a.prompt.match(/# NHIỆM VỤ: bước "([^"]+)"/) || [])[1];
+    prompts[key] = a.prompt;
+    const r = await orig(a);
+    const dir = path.dirname(bugFile);
+    if (key === 'test') {
+      fs.mkdirSync(dir, { recursive: true });
+      put({ id: 'BUG-001', title: 'Tổng tiền sai khi có giảm giá', status: 'open', severity: 'high', reporter: 'tester', steps: 'Thêm mã giảm giá rồi đặt hàng' });
+    }
+    if (key === 'triage') {
+      fs.writeFileSync(path.join(dir, '..', 'triage-round-1.md'), '# Triage' + LONG);
+      put({ ...bug(), status: 'assigned', assignee: 'backend', rootCause: 'calcTotal cộng phí ship trước khi trừ giảm giá', reproduce: 'Đơn 100k, mã 10%, phí ship 20k → ra 108k thay vì 110k', fixGuidance: 'Sửa thứ tự trong calcTotal, thêm test giảm giá + phí ship' });
+    }
+    if (key === 'fix') {
+      fs.writeFileSync(path.join(dir, '..', 'impact-round-1-backend.md'), '# Impact' + LONG);
+      put({ ...bug(), status: 'fixed', fixNote: 'Nguyên nhân: thứ tự tính. Tái hiện: test order-total. Cách sửa: đổi thứ tự trong calcTotal.',
+        impact: { risk: 'medium', changed: ['backend/src/order.js#calcTotal'], affected: ['GET /api/orders/:id'], affectedFeatures: ['Đặt hàng', 'Báo cáo doanh thu'], contractChanged: false, retestCases: ['TC-01'] },
+        lessonCheck: { similar: [], action: 'none', lesson: '', sameIssueElsewhere: 'Grep calcTotal/discount: không còn chỗ nào tính tương tự', note: 'lỗi thứ tự đơn lẻ' } });
+    }
+    if (key === 'impactreview') fs.writeFileSync(path.join(dir, '..', 'impact-review-round-1.md'), '# Review ảnh hưởng' + LONG + '\nKết luận: ĐẠT\n');
+    if (key === 'coverage') fs.writeFileSync(path.join(dir, '..', 'coverage-round-1.md'), '# Coverage' + LONG);
+    if (key === 'retest') { put({ ...bug(), status: 'verified', retest: 'TC-01 đạt' }); fs.writeFileSync(path.join(dir, '..', 'test-report.md'), '# Report vòng 1' + LONG); }
+    return r;
+  };
+  try {
+    const st = t.p.create('Làm giỏ hàng', null);
+    t.setSlug(st.slug);
+    bugFile = path.join(t.ws, '_docs', 'features', st.slug, 'bugs', 'BUG-001.json');
+    await t.p.execute(t.ctx, st);
+    const loop = t.calls.slice(t.calls.indexOf('test/tester') + 1);
+    assert.deepEqual(loop.slice(0, 2), ['triage/leader', 'fix/backend']);
+    assert.deepEqual(loop.slice(2, 4).sort(), ['coverage/ba', 'impactreview/leader']);
+    assert.deepEqual(loop.slice(4), ['retest/tester', 'summary/leader']);
+    assert.equal(t.p.load(st.slug).status, 'done');
+    assert.match(prompts.fix, /"fixing"/);
+    assert.match(prompts.fix, /SCAN NGANG/);
+    assert.match(prompts.retest, /impact-review-round-1\.md/);
+    assert.match(prompts.retest, /coverage-round-1\.md/);
+    // công cụ ghi lịch sử trạng thái thay agent (agent giả không ghi history)
+    assert.deepEqual(bug().history.map(h => h.status), ['open', 'assigned', 'fixed', 'verified']);
+  } finally { t.cleanup(); }
+});
+
+test('trạng thái bug viết tiếng Việt được chuẩn hoá (đang fix, đang test lại, fix xong đợi test)', () => {
+  const createBugs = require('../bugs');
+  assert.equal(createBugs.normStatus('đang sửa'), 'fixing');
+  assert.equal(createBugs.normStatus('đang test lại'), 'retesting');
+  assert.equal(createBugs.normStatus('Fix xong, đợi test'), 'fixed');
+});

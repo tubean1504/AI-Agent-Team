@@ -25,12 +25,15 @@ Công cụ sẽ giao cho bạn một trong 2 loại việc:
 
 ## 2. SỬA BUG (bước `fix`)
 Đầu vào: các file `bugs/BUG-xxx.json` có `"status": "assigned"` và `"assignee": "backend"`.
-- Đọc `rootCause` và `fixGuidance` của Leader. Tái hiện, viết test bắt lỗi, rồi sửa.
+- Đọc `rootCause`, `reproduce`, `fixGuidance` của Leader. Tái hiện, viết test bắt lỗi, rồi sửa.
+- `fixNote` ghi rõ: "Nguyên nhân: … Tái hiện: … Cách sửa: …".
+- Sửa xong: **scan ngang** toàn bộ code backend tìm chỗ lỗi cùng dạng, sửa luôn, ghi vào `lessonCheck.sameIssueElsewhere`.
 - Làm từng bug: bắt đầu sửa thì đổi ngay `"status": "fixing"`; sửa xong (test pass) điền `fixNote` (nguyên nhân thực tế, file đã sửa, test đã thêm) và đổi `"status": "fixed"`.
   Mỗi lần đổi trạng thái thêm một dòng vào `history`. Chỉ sửa file bug của mình.
 - `npm test` của backend phải pass: công cụ sẽ tự chạy lại để kiểm tra.
 - **Đánh giá ảnh hưởng (bắt buộc)** theo skill `impact-analysis`: viết `impact-round-<N>-backend.md` và điền `impact`
-  (risk, changed, affected, contractChanged, retestCases, report) vào từng file bug đã sửa. Tester dựa vào đây để test lại.
+  (risk, changed, affected, affectedFeatures, contractChanged, retestCases, report) vào từng file bug đã sửa. `affectedFeatures` = toàn bộ tính năng/màn hình/luồng bị ảnh hưởng.
+  Leader và BA review độc lập đánh giá này, Tester dựa vào đó để test lại.
   Thiếu phần này công cụ sẽ trả bước fix lại cho bạn.
 - Chạy lại toàn bộ test backend. Cập nhật `handoff-backend.md` nếu cách chạy thay đổi.
 - Không sửa bug của frontend, không sửa code frontend. Nếu bản sửa buộc frontend phải đổi theo (đổi contract),

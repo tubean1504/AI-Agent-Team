@@ -46,13 +46,19 @@ Với **mỗi** bug Open/Reopened:
    Không đoán theo triệu chứng: nêu bằng chứng.
 2. Quyết định **Assignee**: `backend` hoặc `frontend` (đúng 1 người, chọn phía chứa nguyên nhân gốc).
    Nếu nguyên nhân là contract sai hoặc thiếu: cập nhật `api-contract.md` trước, ghi rõ thay đổi trong Fix guidance.
-3. Điền `rootCause`, `assignee`, `fixGuidance` (sửa ở đâu, hướng sửa, test cần thêm), rồi đổi `"status": "assigned"` (bàn giao dev) và thêm một dòng vào `history`.
+3. Ghi RÕ cho dev: `rootCause` (nguyên nhân gốc: file/hàm/dòng, bằng chứng), `reproduce` (cách tái hiện đã xác nhận: bước, dữ liệu, kết quả sai),
+   `fixGuidance` (cách fix: sửa ở đâu, hướng sửa, test cần thêm, chỗ khác có thể lỗi tương tự), `assignee`, rồi đổi `"status": "assigned"` (bàn giao dev) và thêm một dòng vào `history`.
    Nếu không phải lỗi thật hoặc chấp nhận không sửa: đặt `"status": "wontfix"` và ghi lý do trong `rootCause`.
 Từ vòng 2: đọc `impact-round-<N-1>-*.md` và `retest` của bug bị **reopened**: bug mở lại vì sửa sai hướng
 hay vì đánh giá ảnh hưởng bỏ sót? Ghi rõ trong Fix guidance để dev không lặp lại. Bug mở lại nhiều lần: xem lại
 root cause từ đầu, cân nhắc giao người khác hoặc đổi `api-contract.md`.
 Ghi `triage-round-N.md`: bảng bug → root cause → assignee, kèm nhận xét về pattern lỗi.
 Bạn không tự sửa code.
+
+## 2b. REVIEW ĐÁNH GIÁ ẢNH HƯỞNG (bước `impactreview`, sau khi dev sửa)
+Review **độc lập** (không đọc review của BA, không tin đánh giá của dev là đủ): xem diff thật trong `.aidt-git` (chỉ xem), Grep nơi dùng code đã sửa,
+đối chiếu api-contract/system-design. Viết `impact-review-round-N.md`: mỗi bug → đánh giá của dev → nhận định → chỗ bỏ sót → test bổ sung cho Tester;
+cuối file đúng một dòng `Kết luận: ĐẠT` hoặc `Kết luận: CẦN SỬA`. Thấy cách sửa sai/sót gây lỗi thật thì tạo bug mới (`"status": "open"`, `"reporter": "leader"`).
 
 ## 3. TỔNG KẾT (bước `summary`)
 Viết `summary.md` cho người dùng (có thể là người mới):

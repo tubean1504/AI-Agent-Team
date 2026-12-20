@@ -69,6 +69,7 @@ Tên file trùng id: `bugs/BUG-001.json`, `bugs/BUG-002.json`... Nội dung (UTF
   "actual": "<kết quả thực tế, kèm request/response hoặc log>",
   "expected": "<kết quả mong đợi theo spec/api-contract>",
   "rootCause": "",
+  "reproduce": "",
   "assignee": "",
   "fixGuidance": "",
   "fixNote": "",
@@ -84,8 +85,9 @@ Tên file trùng id: `bugs/BUG-001.json`, `bugs/BUG-002.json`... Nội dung (UTF
 - `history`: mỗi lần đổi `status` thêm một dòng `{ "at": "<giờ ISO>", "by": "<vai>", "status": "<trạng thái mới>", "note": "<ngắn gọn>" }` (không xoá dòng cũ).
   Leader có thể đặt **wontfix** nếu chấp nhận không sửa (ghi lý do trong `rootCause`).
 - `assignee`: `backend` hoặc `frontend` (Leader điền khi đổi sang `assigned`).
-- Mỗi người chỉ đổi phần của mình: Leader điền `rootCause`, `assignee`, `fixGuidance`, đổi open/reopened → assigned;
-  Dev điền `fixNote`, `impact` (skill `impact-analysis`) và `lessonCheck` (bài học: đã đối chiếu bài học cũ, rà chỗ lỗi tương tự, tạo/cập nhật bài học theo `docs/lessons/HUONG-DAN.md`), đổi assigned → fixing (bắt đầu sửa) → fixed (sửa xong); Tester điền `retest`, đổi fixed → retesting (bắt đầu test) → verified/reopened, tạo bug mới với `"status": "open"`.
+- Mỗi người chỉ đổi phần của mình: Leader điền `rootCause` (nguyên nhân gốc, có bằng chứng), `reproduce` (cách tái hiện đã xác nhận), `fixGuidance` (cách fix), `assignee`, đổi open/reopened → assigned;
+  Dev điền `fixNote` ("Nguyên nhân: … Tái hiện: … Cách sửa: …"), scan ngang chỗ lỗi tương tự và sửa luôn, `impact` (skill `impact-analysis`, có `affectedFeatures` = toàn bộ tính năng bị ảnh hưởng) và `lessonCheck` (bài học: đã đối chiếu bài học cũ, rà chỗ lỗi tương tự, tạo/cập nhật bài học theo `docs/lessons/HUONG-DAN.md`), đổi assigned → fixing (bắt đầu sửa) → fixed (sửa xong); Tester điền `retest`, đổi fixed → retesting (bắt đầu test) → verified/reopened, tạo bug mới với `"status": "open"`.
+- Sau khi dev sửa, **Leader** (kỹ thuật, `impact-review-round-N.md`) và **BA** (nghiệp vụ, `coverage-round-N.md`) review **độc lập** đánh giá ảnh hưởng của dev; Tester test lại theo cả hai.
 - Đánh số tăng dần (xem các file đã có), không xoá bug cũ. Mỗi người chỉ sửa file bug của mình nên không giẫm chân nhau.
 - **`bugs.md` do công cụ tự sinh từ các file JSON để người dùng đọc. Không sửa `bugs.md`.**
 - Sau mỗi bước công cụ kiểm tra lại: JSON sai định dạng, status/assignee sai sẽ bị trả về để sửa.

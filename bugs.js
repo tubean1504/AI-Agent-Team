@@ -16,7 +16,7 @@ const STATUS_LABELS = { open: 'Mới báo', assigned: 'Đã bàn giao dev', fixi
   retesting: 'Đang test lại', verified: 'Test đạt', reopened: 'Mở lại', wontfix: 'Không sửa' };
 const ASSIGNEES = ['backend', 'frontend'];
 const FIELDS = ['id', 'title', 'status', 'severity', 'reporter', 'related', 'steps', 'actual', 'expected',
-  'rootCause', 'assignee', 'fixGuidance', 'fixNote', 'impact', 'lessonCheck', 'retest', 'history'];
+  'rootCause', 'reproduce', 'assignee', 'fixGuidance', 'fixNote', 'impact', 'lessonCheck', 'retest', 'history'];
 const GENERATED_MARK = '<!-- AUTO-GENERATED';
 
 // Chuẩn hoá trạng thái (chấp nhận cả tiếng Việt, hoa/thường, emoji thừa)
@@ -132,7 +132,7 @@ module.exports = function bugsOf(featureDir) {
       ...bugs.map(b => `| ${cell(b.id)} | ${cell(b.title)} | ${cell(b.status)} | ${cell(b.severity)} | ${cell(b.assignee)} |`), '',
     ];
     const LABELS = { status: 'Status', severity: 'Severity', reporter: 'Reporter', related: 'Related', steps: 'Steps', actual: 'Actual',
-      expected: 'Expected', rootCause: 'Root cause', assignee: 'Assignee', fixGuidance: 'Fix guidance', fixNote: 'Fix note', retest: 'Retest' };
+      expected: 'Expected', rootCause: 'Root cause', reproduce: 'Reproduce', assignee: 'Assignee', fixGuidance: 'Fix guidance', fixNote: 'Fix note', retest: 'Retest' };
     for (const b of bugs) {
       out.push(`## ${b.id}: ${b.title || ''}`);
       for (const k of Object.keys(LABELS)) {
@@ -142,6 +142,7 @@ module.exports = function bugsOf(featureDir) {
           out.push(`- Impact: rủi ro **${im.risk || '?'}**${im.contractChanged ? ' · **đổi api-contract**' : ''}${im.report ? ` · chi tiết: ${im.report}` : ''}`);
           if (im.changed) out.push(`  - Đã sửa: ${arr(im.changed)}`);
           if (im.affected) out.push(`  - Có thể ảnh hưởng: ${arr(im.affected)}`);
+          if (im.affectedFeatures) out.push(`  - Tính năng ảnh hưởng: ${arr(im.affectedFeatures)}`);
           if (im.retestCases) out.push(`  - Cần test lại: ${arr(im.retestCases)}`);
         }
         if (k === 'fixNote' && b.lessonCheck && typeof b.lessonCheck === 'object') {

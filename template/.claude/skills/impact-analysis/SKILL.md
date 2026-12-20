@@ -62,12 +62,14 @@ TC-001 (đăng nhập), TC-010 (giỏ hàng) vì đụng middleware dùng chung.
   "risk": "medium",
   "changed": ["backend/src/services/orderService.js#calcTotal", "backend/src/routes/shop.js POST /api/orders"],
   "affected": ["GET /api/orders/:id", "Màn Chi tiết đơn hàng (admin)"],
+  "affectedFeatures": ["Đặt hàng", "Chi tiết đơn hàng (admin)", "Báo cáo doanh thu (dùng calcTotal)"],
   "contractChanged": false,
   "retestCases": ["TC-012", "TC-013", "TC-030", "NEW: đơn có mã giảm giá 100%"],
   "report": "impact-round-2-backend.md"
 }
 ```
-`risk` chỉ là `low`, `medium` hoặc `high`. `retestCases` không được rỗng. Công cụ kiểm tra hai phần này sau bước fix;
+`risk` chỉ là `low`, `medium` hoặc `high`. `retestCases` và `affectedFeatures` (TOÀN BỘ tính năng/màn hình/luồng nghiệp vụ bị ảnh hưởng, kể cả tính năng khác dùng chung code) không được rỗng.
+Sau bước fix, Leader (kỹ thuật) và BA (nghiệp vụ) review **độc lập** đánh giá này; ghi trung thực để không bị trả lại. Công cụ kiểm tra hai phần này sau bước fix;
 thiếu thì bước bị trả lại cho bạn.
 
 ## Nguyên tắc

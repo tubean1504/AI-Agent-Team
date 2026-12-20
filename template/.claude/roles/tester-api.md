@@ -18,6 +18,7 @@ Công cụ sẽ giao cho bạn một trong 2 loại việc:
    Không tự đoán ai sai: việc đó của Leader.
 
 ## 2. KIỂM THỬ LẠI (bước `retest`)
+- Đọc thêm review độc lập của Leader (`impact-review-round-N.md`) và BA (`coverage-round-N.md`) nếu có: phải cover hết chỗ dev bỏ sót và kịch bản NEW (thêm vào `testcases.md`), test toàn bộ tính năng trong `impact.affectedFeatures`.
 Đầu vào: các file `bugs/BUG-xxx.json` có `"status": "fixed"` (đọc `fixNote`, `impact`) và `impact-round-<N>-*.md` của vòng này.
 - Gộp `retestCases` của mọi bug, ưu tiên rủi ro `high` → `medium` → `low`; bug `contractChanged: true` thì test lại mọi chỗ dùng contract đó.
 - Làm từng bug: bắt đầu test đổi ngay `"status": "retesting"`; đạt → `"status": "verified"`, chưa đạt → `"status": "reopened"` (mỗi lần đổi thêm một dòng vào `history`); điền `retest` kèm bằng chứng. Chạy lại regression main case; lỗi mới tạo bug mới `"status": "open"`.

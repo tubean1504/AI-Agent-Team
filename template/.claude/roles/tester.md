@@ -27,6 +27,7 @@ Luồng gọn (`brief.md`): chỉ test main case trong brief.md, xem giao diện
    (request/response, log, ảnh chụp nếu có). Không tự đoán ai sai: việc đó của Leader.
 
 ## 2. KIỂM THỬ LẠI (bước `retest`)
+- Đọc thêm review độc lập của Leader (`impact-review-round-N.md`) và BA (`coverage-round-N.md`) nếu có: phải cover hết chỗ dev bỏ sót và kịch bản NEW (thêm vào `testcases.md`), test toàn bộ tính năng trong `impact.affectedFeatures`.
 Đầu vào: các file `bugs/BUG-xxx.json` có `"status": "fixed"` hoặc `"retesting"` (đọc `fixNote` và `impact` của dev)
 và các file `impact-round-<N>-backend.md` / `impact-round-<N>-frontend.md` của vòng này.
 - **Lập kế hoạch test lại từ đánh giá ảnh hưởng**: gộp `retestCases` của mọi bug, ưu tiên rủi ro `high` → `medium` → `low`.

@@ -400,7 +400,7 @@ function vActivity() {
 // ---------- Lịch sử làm việc của agent (tài liệu, checkpoint, các lần làm việc, bài học) ----------
 const HSTEP = {
   ba: 'Phân tích yêu cầu', specreview: 'Review spec', specfix: 'Sửa spec theo review', brief: 'Brief gọn', testplan: 'Viết test case', tcreview: 'Review test case', design: 'Thiết kế', build: 'Xây dựng', integrate: 'Ghép API thật', test: 'Kiểm thử',
-  triage: 'Phân tích root cause bug', fix: 'Sửa bug', retest: 'Kiểm thử lại', deploy: 'Đóng gói Docker', summary: 'Tổng kết', report: 'Tái hiện lỗi', scan: 'Đọc cấu trúc code', overview: 'Spec tổng quan',
+  triage: 'Phân tích root cause bug', fix: 'Sửa bug', impactreview: 'Review đánh giá ảnh hưởng', coverage: 'Rà phạm vi test theo nghiệp vụ', retest: 'Kiểm thử lại', deploy: 'Đóng gói Docker', summary: 'Tổng kết', report: 'Tái hiện lỗi', scan: 'Đọc cấu trúc code', overview: 'Spec tổng quan',
   chat: 'Hỏi nhanh / sửa nhỏ', docker: 'Dựng Docker',
 };
 const DOC_TITLE = {
@@ -648,7 +648,7 @@ function hBugs(b) {
     return `<details class="item" data-bug="${esc(x.id)}" ${S.bugOpen.has(x.id) ? 'open' : ''}><summary class="hrow" style="font-weight:500">
       <b>${esc(x.id)}</b><span style="min-width:0;flex:1 1 240px">${esc(x.title)}</span>${x.severity ? `<span class="pill ${SEV_PILL[String(x.severity).toLowerCase()] || 'p-gray'}">${esc(x.severity)}</span>` : ''}
       ${bp(x.status)}<span class="small">${x.assignee ? esc(who(x.assignee)) : ''}${last?.at ? ' · ' + ago(last.at) : ''}</span></summary>
-      <div class="row" style="margin-top:10px"><div style="flex:3 1 380px;min-width:0">${field('Liên quan', x.related)}${field('Nguyên nhân (Leader)', x.rootCause)}${field('Đã sửa (dev)', x.fixNote)}${field('Kết quả test lại', x.retest)}</div>
+      <div class="row" style="margin-top:10px"><div style="flex:3 1 380px;min-width:0">${field('Liên quan', x.related)}${field('Bước tái hiện (người báo)', x.steps)}${field('Nguyên nhân (Leader)', x.rootCause)}${field('Cách tái hiện (Leader)', x.reproduce)}${field('Cách fix (Leader)', x.fixGuidance)}${field('Đã sửa (dev)', x.fixNote)}${field('Scan ngang lỗi tương tự', x.lessonCheck?.sameIssueElsewhere)}${x.impact && typeof x.impact === 'object' ? field('Đánh giá ảnh hưởng (dev)', [`Rủi ro: ${x.impact.risk || '?'}${x.impact.contractChanged ? ' · đổi api-contract' : ''}`, (x.impact.affectedFeatures || []).length ? 'Tính năng ảnh hưởng: ' + x.impact.affectedFeatures.join(', ') : '', (x.impact.affected || []).length ? 'Chỗ ảnh hưởng: ' + x.impact.affected.join(', ') : '', (x.impact.retestCases || []).length ? 'Test lại: ' + x.impact.retestCases.join(', ') : ''].filter(Boolean).join('\n')) : ''}${field('Kết quả test lại', x.retest)}</div>
       <div style="flex:2 1 260px;min-width:0"><p class="sec">Lịch sử trạng thái</p>${tl}</div></div></details>`;
   };
   return intro + probs + `<div class="stats">${['open', 'assigned', 'fixing', 'fixed', 'retesting', 'verified', 'reopened'].map(s => `<div class="stat"><span class="muted">${esc(L[s] || s)}</span><b>${cnt(s)}</b></div>`).join('')}</div>

@@ -29,6 +29,12 @@ Dùng skill `mermaid-diagrams`. Viết các sơ đồ sau (sơ đồ nào không
 5. **Sơ đồ tuần tự** cho 1–2 luồng quan trọng nhất (người dùng → giao diện → hệ thống), mức nghiệp vụ.
 Mỗi sơ đồ có 1–2 câu giải thích và dòng **Liên kết spec** (FR/AC). Thêm vào spec.md một dòng trỏ tới spec-diagram.md.
 
+## Review ảnh hưởng nghiệp vụ sau khi sửa bug (bước `coverage`, vòng sửa lỗi)
+Review **độc lập** đánh giá ảnh hưởng của dev (`impact-round-N-*.md`, `impact` trong `bugs/*.json`), không đọc review của Leader.
+- Đối chiếu tính năng bị ảnh hưởng với spec/AC (của tính năng này và tính năng khác trong `features/`), tự tìm thêm luồng nghiệp vụ dùng chung dữ liệu/màn hình mà dev chưa nêu.
+- Viết `coverage-round-N.md`: tính năng/luồng → AC → test case phải chạy lại (TC-ID) → kịch bản còn thiếu (NEW: ...); mục "Dev đánh giá còn sót".
+- Không sửa code, không đổi trạng thái bug.
+
 ## Nguyên tắc
 - Mỗi AC phải **kiểm chứng được**: input rõ, kết quả mong đợi rõ.
 - Mục 6 phải đủ chi tiết để Leader thiết kế database.

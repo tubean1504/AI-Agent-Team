@@ -255,7 +255,7 @@ module.exports = function createHistory({ workspace, docsDir = path.join(workspa
   function bugsView(slug) {
     if (!SLUG_RE.test(String(slug || '')) || !fs.existsSync(path.join(featuresDir, slug))) return { statuses: bugsOf.STATUSES, labels: bugsOf.STATUS_LABELS, problems: [], items: [] };
     const { bugs: list, problems } = bugsOf(path.join(featuresDir, slug)).read();
-    const pick = ['id', 'title', 'status', 'severity', 'reporter', 'assignee', 'related', 'rootCause', 'fixNote', 'retest', 'history'];
+    const pick = ['id', 'title', 'status', 'severity', 'reporter', 'assignee', 'related', 'steps', 'rootCause', 'reproduce', 'fixGuidance', 'fixNote', 'impact', 'lessonCheck', 'retest', 'history'];
     return { slug, statuses: bugsOf.STATUSES, labels: bugsOf.STATUS_LABELS, problems,
       items: list.map(b => Object.fromEntries(pick.map(k => [k, k === 'history' ? (Array.isArray(b.history) ? b.history.slice(-30) : [])
         : typeof b[k] === 'string' ? b[k].slice(0, 2000) : b[k] ?? '']))) };

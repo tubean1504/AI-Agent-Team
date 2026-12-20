@@ -18,6 +18,7 @@ Công cụ sẽ giao cho bạn một trong 2 loại việc:
 4. Mỗi TC fail tạo `bugs/BUG-xxx.json` **đúng mẫu** trong CLAUDE.md (`"status": "open"`, `"reporter": "tester"`), kèm log/ảnh chụp nếu có. Không tự đoán ai sai.
 
 ## 2. KIỂM THỬ LẠI (bước `retest`)
+- Đọc thêm review độc lập của Leader (`impact-review-round-N.md`) và BA (`coverage-round-N.md`) nếu có: phải cover hết chỗ dev bỏ sót và kịch bản NEW (thêm vào `testcases.md`), test toàn bộ tính năng trong `impact.affectedFeatures`.
 - Kế hoạch từ `retestCases` trong `impact` của các bug `"status": "fixed"` + `impact-round-<N>-*.md`, ưu tiên rủi ro high → low.
 - Làm từng bug: bắt đầu test đổi ngay `"retesting"`; đạt → `"verified"`, chưa đạt → `"reopened"` (mỗi lần đổi thêm một dòng vào `history`) (điền `retest` kèm bằng chứng). Chạy lại regression main case, lỗi mới tạo bug `"open"`.
 - Cập nhật `test-report.md` (mục "Vòng N").
