@@ -506,7 +506,7 @@ module.exports = function createPipeline({
     const finish = (status, extra = {}) => ctx.send({ type: 'stage', key, agent, status, title, round: st.round, dir: uiDir(st.slug), ...extra });
     if (st.completed[doneKey]) { finish('skip'); return; }
     finish('run');
-    if (ctx.checkpoint) ctx.checkpoint(`trước ${key}/${agent}${st.round ? ` vòng ${st.round}` : ''} · ${st.slug}`);
+    if (ctx.checkpoint) await ctx.checkpoint(`trước ${key}/${agent}${st.round ? ` vòng ${st.round}` : ''} · ${st.slug}`);
     // Tối ưu token: session đã quá lớn → mở session mới cho bước này (tài liệu bàn giao đủ để làm tiếp)
     st.ctx = st.ctx || {};
     if (contextReset > 0 && st.sessions[agent] && (st.ctx[agent] || 0) > contextReset) {
@@ -562,7 +562,7 @@ module.exports = function createPipeline({
       ].join('\n');
     }
     // Checkpoint SAU bước: thay đổi trong commit này đúng là việc của bước này (trang lịch sử agent dựa vào nhãn này)
-    if (ctx.checkpoint) ctx.checkpoint(`sau ${key}/${agent}${st.round ? ` vòng ${st.round}` : ''} · ${st.slug}`);
+    if (ctx.checkpoint) await ctx.checkpoint(`sau ${key}/${agent}${st.round ? ` vòng ${st.round}` : ''} · ${st.slug}`);
     st.completed[doneKey] = true;
     M(st).stageMs[doneKey] = Date.now() - startedAt;
     if (st.reviewNote?.[key]) delete st.reviewNote[key];
@@ -1058,7 +1058,7 @@ module.exports = function createPipeline({
       st.status = 'done';
       st.stage = 'done';
       save(st);
-      if (ctx.checkpoint) ctx.checkpoint(`xong tính năng · ${st.slug}`);
+      if (ctx.checkpoint) await ctx.checkpoint(`xong tính năng · ${st.slug}`);
       ctx.send({ type: 'pipeline_end', status: 'done', slug: st.slug, dir: uiDir(st.slug), bugs: bugCount(st.slug) });
     } catch (e) {
       // Agent cần người dùng trả lời / duyệt lệnh: Leader/BA xử lý hộp việc trước, rồi tạm dừng chờ bạn (bước đó làm lại khi tiếp tục)
@@ -1086,7 +1086,7 @@ module.exports = function createPipeline({
     try { ds = JSON.parse(fs.readFileSync(stateFile, 'utf8')); } catch {}
     const first = !ds.sessionId;
     ctx.send({ type: 'stage', key: 'docker', agent: 'devops', status: 'run', title: 'Dựng/cập nhật Docker cho toàn dự án và chạy thử' });
-    if (ctx.checkpoint) ctx.checkpoint('trước DevOps dựng Docker');
+    if (ctx.checkpoint) await ctx.checkpoint('trước DevOps dựng Docker');
     const prompt = [
       first ? `# VAI TRÒ CỦA BẠN (DevOps)\n\n${roleText('devops')}\n\n---\n` : '',
       '# NHIỆM VỤ: dựng hoặc cập nhật môi trường Docker cho TOÀN BỘ dự án hiện tại, rồi chạy thử.',

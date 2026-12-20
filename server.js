@@ -256,24 +256,43 @@ function excludeFromProjectGit() {
 // Quay lại: git --git-dir=.aidt-git --work-tree=. checkout <commit> -- <file hoặc thư mục>
 let gitMissing = false;
 // Checkpoint cả code (kho trong dự án) lẫn tài liệu của đội (kho riêng trong thư mục tài liệu ngoài dự án), cùng nhãn
+// Chạy BẤT ĐỒNG BỘ: dự án lớn (hàng chục nghìn file) lần đầu "git add" mất vài phút, spawnSync sẽ treo cả server
+// (mọi trang không tải được). Các lần checkpoint xếp hàng nối tiếp để hai bước song song (BE ‖ FE) không tranh index.lock.
+let ckptQueue = Promise.resolve();
 function checkpoint(label) {
-  const code = checkpointRepo(label, WORKSPACE, true);
-  if (path.resolve(DOCS) !== path.resolve(path.join(WORKSPACE, 'docs'))) { try { fs.mkdirSync(DOCS, { recursive: true }); checkpointRepo(label, DOCS, false); } catch {} }
-  return code;
+  const ws = WORKSPACE, docs = DOCS;
+  const p = ckptQueue.then(async () => {
+    const code = await checkpointRepo(label, ws, true);
+    if (path.resolve(docs) !== path.resolve(path.join(ws, 'docs'))) { try { fs.mkdirSync(docs, { recursive: true }); await checkpointRepo(label, docs, false); } catch {} }
+    return code;
+  });
+  ckptQueue = p.catch(() => null);
+  return p;
 }
-function checkpointRepo(label, tree, isProject) {
+const gitAsync = (args, opts = {}) => new Promise(resolve => {
+  let stdout = '', done = false;
+  const finish = r => { if (!done) { done = true; resolve(r); } };
+  let child;
+  try { child = spawn('git', args, { windowsHide: true, ...opts }); } catch (error) { return finish({ error, status: null, stdout: '' }); }
+  const timer = setTimeout(() => { try { child.kill(); } catch {} }, 600000);
+  child.stdout?.on('data', d => { stdout += d; });
+  child.stderr?.on('data', () => {});
+  child.on('error', error => { clearTimeout(timer); finish({ error, status: null, stdout }); });
+  child.on('close', status => { clearTimeout(timer); finish({ status, stdout }); });
+});
+async function checkpointRepo(label, tree, isProject) {
   if (!GIT_CHECKPOINT || gitMissing) return null;
   const WORKSPACE = tree;   // (giữ tên biến cũ trong thân hàm)
   const gitDir = path.join(WORKSPACE, '.aidt-git');
-  const git = (...a) => spawnSync('git', [`--git-dir=${gitDir}`, `--work-tree=${WORKSPACE}`, ...a], { cwd: WORKSPACE, encoding: 'utf8', windowsHide: true, timeout: 120000 });
+  const git = (...a) => gitAsync([`--git-dir=${gitDir}`, `--work-tree=${WORKSPACE}`, ...a], { cwd: WORKSPACE });
   try {
     if (!fs.existsSync(gitDir)) {
-      const r = spawnSync('git', ['init', '--bare', '-q', gitDir], { encoding: 'utf8', windowsHide: true });
+      const r = await gitAsync(['init', '--bare', '-q', gitDir]);
       if (r.error) { gitMissing = true; console.log('  [checkpoint] Không có git, bỏ qua checkpoint. Cài Git for Windows: https://git-scm.com/download/win'); return null; }
-      git('config', 'core.bare', 'false');
-      git('config', 'core.autocrlf', 'false');
-      git('config', 'user.name', 'AI Dev Team');
-      git('config', 'user.email', 'checkpoint@ai-dev-team.local');
+      await git('config', 'core.bare', 'false');
+      await git('config', 'core.autocrlf', 'false');
+      await git('config', 'user.name', 'AI Dev Team');
+      await git('config', 'user.email', 'checkpoint@ai-dev-team.local');
       fs.mkdirSync(path.join(gitDir, 'info'), { recursive: true });
       fs.writeFileSync(path.join(gitDir, 'info', 'exclude'),
         ['.aidt-git/', '.git/', 'node_modules/', 'dist/', 'build/', 'coverage/', '.next/', 'target/', 'vendor/',
@@ -287,10 +306,10 @@ function checkpointRepo(label, tree, isProject) {
         } catch {}
       }
     }
-    git('add', '-A');
-    if (!git('status', '--porcelain').stdout.trim()) return null;
-    const r = git('commit', '-q', '--no-verify', '-m', `[aidt] ${label}`);
-    return r.status === 0 ? git('rev-parse', '--short', 'HEAD').stdout.trim() : null;
+    await git('add', '-A');
+    if (!(await git('status', '--porcelain')).stdout.trim()) return null;
+    const r = await git('commit', '-q', '--no-verify', '-m', `[aidt] ${label}`);
+    return r.status === 0 ? (await git('rev-parse', '--short', 'HEAD')).stdout.trim() : null;
   } catch { return null; }
 }
 
@@ -593,8 +612,10 @@ function startJob(res, { kind, user, run, onFinish, afterEnd, overBudget = false
     child.on('error', e => { out += `\n${e.message}`; });
     child.on('close', code => { clearTimeout(timer); job.children.delete(child); resolve({ code: timedOut ? -1 : code, out, timedOut, stopped: job.stopped }); });
   });
-  const ckpt = label => {
-    const id = checkpoint(label);
+  const ckpt = async label => {
+    // Lần đầu với dự án lớn: chụp toàn bộ dự án có thể mất vài phút (chạy nền, giao diện vẫn dùng được)
+    if (GIT_CHECKPOINT && !gitMissing && !fs.existsSync(path.join(WORKSPACE, '.aidt-git'))) send({ type: 'note', agent: 'leader', text: '💾 Đang tạo bản lưu (checkpoint) đầu tiên của dự án để có thể hoàn tác. Dự án lớn có thể mất vài phút, chỉ làm một lần.' });
+    const id = await checkpoint(label);
     if (id) send({ type: 'checkpoint', id, label });
     return id;
   };
@@ -721,7 +742,7 @@ function runTeam(res, body, user) {
     kind: 'run', user,
     run: async ctx => {
       if (routed) ctx.send({ type: 'routed', kind: routed.kind, reason: routed.reason, message: routed.message });
-      ctx.checkpoint(`trước Trợ lý: ${message.slice(0, 60)}`);
+      await ctx.checkpoint(`trước Trợ lý: ${message.slice(0, 60)}`);
       // Tài liệu của đội nằm ngoài dự án: nhắc Trợ lý ở tin nhắn đầu của mỗi session
       const docsNote = body.sessionId ? '' : `(Ghi chú của công cụ: tài liệu của đội — spec, thiết kế, bug, test, bài học, tổng quan — nằm NGOÀI dự án ở \`${DOCS.replace(/\\/g, '/')}/\`; "docs/features", "docs/lessons", "docs/overview" trong CLAUDE.md nghĩa là thư mục đó. Không tạo các thư mục này trong dự án.)\n\n`;
       const r = await ctx.runAgent({ agent: 'assistant', prompt: docsNote + message, sessionId: body.sessionId });
